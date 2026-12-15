@@ -6,16 +6,15 @@ on:
   pull_request:
 
 jobs:
+  # Splunk 9 runs its apps on Python 3.9, which the runners no longer ship, so each version runs in its image.
   test:
     runs-on: ubuntu-latest
+    container: python:${{ matrix.python }}-slim
     strategy:
       matrix:
         python: ['3.9', '3.13']
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
-        with:
-          python-version: ${{ matrix.python }}
       - run: python -m unittest discover -s tests
 
   package:
