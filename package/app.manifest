@@ -1,0 +1,58 @@
+{
+    "schemaVersion": "2.0.0",
+    "info": {
+        "title": "InternetData",
+        "id": {
+            "group": null,
+            "name": "internetdata",
+            "version": "1.0.0"
+        },
+        "author": [
+            {
+                "name": "InternetData",
+                "email": "support@internetdata.io",
+                "company": "MSLM Dev USA, LLC"
+            }
+        ],
+        "releaseDate": null,
+        "description": "Look up IP addresses, ASNs and domains in InternetData from any search: location, network, company, and whether an address is a VPN, proxy, Tor or hosting.",
+        "classification": {
+            "intendedAudience": "IT Professionals",
+            "categories": [
+                "Security, Fraud & Compliance",
+                "IT Operations"
+            ],
+            "developmentStatus": "Production/Stable"
+        },
+        "commonInformationModels": null,
+        "license": {
+            "name": "MIT",
+            "text": "./LICENSES/LICENSE.txt",
+            "uri": "https://opensource.org/licenses/MIT"
+        },
+        "privacyPolicy": {
+            "name": null,
+            "text": null,
+            "uri": null
+        },
+        "releaseNotes": {
+            "name": "README",
+            "text": "README.txt",
+            "uri": ""
+        }
+    },
+    "dependencies": null,
+    "tasks": null,
+    "inputGroups": null,
+    "incompatibleApps": null,
+    "platformRequirements": null,
+    "supportedDeployments": [
+        "_standalone",
+        "_distributed",
+        "_search_head_clustering"
+    ],
+    "targetWorkloads": [
+        "_search_heads",
+        "_indexers"
+    ]
+}

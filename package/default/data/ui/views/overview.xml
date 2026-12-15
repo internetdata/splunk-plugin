@@ -1,0 +1,137 @@
+<dashboard version="2" theme="light">
+    <label>Overview</label>
+    <description>Your key, what it has used, and what the add-on has looked up.</description>
+    <definition><![CDATA[
+{
+    "title": "Overview",
+    "description": "Your key, what it has used, and what the add-on has looked up.",
+    "inputs": {
+        "input_time": {
+            "type": "input.timerange",
+            "title": "Lookups in",
+            "options": {
+                "token": "range",
+                "defaultValue": "-7d@d,now"
+            }
+        }
+    },
+    "dataSources": {
+        "ds_status": {
+            "type": "ds.search",
+            "name": "Key",
+            "options": {
+                "query": "| rest /services/internetdata/status splunk_server=local | fields configured plan used quota window_end error",
+                "queryParameters": { "earliest": "-1m", "latest": "now" }
+            }
+        },
+        "ds_key": {
+            "type": "ds.chain",
+            "name": "Key state",
+            "options": {
+                "extend": "ds_status",
+                "query": "| eval Key=case(configured=\"0\" OR configured=\"false\", \"Not set\", isnotnull(error), \"Refused\", true(), coalesce(plan.\" plan\", \"Connected\")) | table Key"
+            }
+        },
+        "ds_used": {
+            "type": "ds.chain",
+            "name": "Used",
+            "options": {
+                "extend": "ds_status",
+                "query": "| where isnotnull(quota) AND quota>0 | eval Used=round(100*used/quota, 1) | table Used"
+            }
+        },
+        "ds_resets": {
+            "type": "ds.chain",
+            "name": "Resets",
+            "options": {
+                "extend": "ds_status",
+                "query": "| where isnotnull(window_end) | eval Resets=strftime(strptime(window_end, \"%Y-%m-%dT%H:%M:%SZ\"), \"%b %d, %H:%M UTC\") | table Resets"
+            }
+        },
+        "ds_problem": {
+            "type": "ds.chain",
+            "name": "Problem",
+            "options": {
+                "extend": "ds_status",
+                "query": "| where isnotnull(error) | table error"
+            }
+        },
+        "ds_activity": {
+            "type": "ds.search",
+            "name": "Activity",
+            "options": {
+                "query": "index=_internal source=*internetdata_lookup.log* \"looked up\" | rex \"items=(?<fetched>\\d+) cached=(?<cached>\\d+) errors=(?<failed>\\d+)\" | timechart sum(fetched) as \"Asked InternetData\" sum(cached) as \"From the cache\" sum(failed) as \"Failed\"",
+                "queryParameters": { "earliest": "$range.earliest$", "latest": "$range.latest$" }
+            }
+        },
+        "ds_cache": {
+            "type": "ds.search",
+            "name": "Cache",
+            "options": {
+                "query": "| inputlookup internetdata_cache | stats count as Answers",
+                "queryParameters": { "earliest": "-1m", "latest": "now" }
+            }
+        }
+    },
+    "visualizations": {
+        "viz_key": {
+            "type": "splunk.singlevalue",
+            "title": "API key",
+            "dataSources": { "primary": "ds_key" },
+            "options": { "majorFontSize": 30 }
+        },
+        "viz_used": {
+            "type": "splunk.singlevalue",
+            "title": "Quota used",
+            "dataSources": { "primary": "ds_used" },
+            "options": { "unit": "%", "majorFontSize": 30 },
+            "containerOptions": { "visibility": { "hideWhenNoData": true } }
+        },
+        "viz_resets": {
+            "type": "splunk.singlevalue",
+            "title": "Quota resets",
+            "dataSources": { "primary": "ds_resets" },
+            "options": { "majorFontSize": 22 },
+            "containerOptions": { "visibility": { "hideWhenNoData": true } }
+        },
+        "viz_cache": {
+            "type": "splunk.singlevalue",
+            "title": "Answers in the cache",
+            "dataSources": { "primary": "ds_cache" },
+            "options": { "majorFontSize": 30 }
+        },
+        "viz_problem": {
+            "type": "splunk.table",
+            "title": "What InternetData said",
+            "dataSources": { "primary": "ds_problem" },
+            "containerOptions": { "visibility": { "hideWhenNoData": true } }
+        },
+        "viz_activity": {
+            "type": "splunk.column",
+            "title": "Lookups",
+            "dataSources": { "primary": "ds_activity" },
+            "options": { "stackMode": "stacked", "legendDisplay": "bottom" }
+        },
+        "viz_start": {
+            "type": "splunk.markdown",
+            "options": {
+                "markdown": "## Start here\n\n**Enrich events** by naming the field that holds the address:\n\n`index=web | internetdata clientip | table clientip clientip_country clientip_asn_name clientip_is_vpn`\n\n**Find anonymous traffic** with the `internetdata_anonymous(src_ip_)` macro after `| internetdata src_ip`: VPNs, proxies, Tor and relays.\n\n**Look one up**: `| internetdatalookup 8.8.8.8`, or right-click an address in any event and pick *Look up in InternetData*.\n\n`fields=all` adds every field the answer has; `fields=country,asn_name` only those. Answers are reused for the hours set on the Configuration page, so a repeat address costs nothing."
+            }
+        }
+    },
+    "layout": {
+        "type": "grid",
+        "globalInputs": ["input_time"],
+        "structure": [
+            { "item": "viz_key", "type": "block", "position": { "x": 0, "y": 0, "w": 300, "h": 130 } },
+            { "item": "viz_used", "type": "block", "position": { "x": 300, "y": 0, "w": 300, "h": 130 } },
+            { "item": "viz_resets", "type": "block", "position": { "x": 600, "y": 0, "w": 300, "h": 130 } },
+            { "item": "viz_cache", "type": "block", "position": { "x": 900, "y": 0, "w": 300, "h": 130 } },
+            { "item": "viz_problem", "type": "block", "position": { "x": 0, "y": 130, "w": 1200, "h": 100 } },
+            { "item": "viz_activity", "type": "block", "position": { "x": 0, "y": 230, "w": 760, "h": 380 } },
+            { "item": "viz_start", "type": "block", "position": { "x": 760, "y": 230, "w": 440, "h": 380 } }
+        ]
+    }
+}
+]]></definition>
+</dashboard>

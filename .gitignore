@@ -1,0 +1,5 @@
+output/
+*.tar.gz
+*.spl
+__pycache__/
+appinspect.json

@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.9', '3.13']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover -s tests
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/build.sh
+      - name: AppInspect, with Splunk Cloud's checks
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w python:3.12-slim sh -ec '
+            apt-get update -qq > /dev/null && apt-get install -y -qq libmagic1 > /dev/null
+            pip install -q --root-user-action=ignore splunk-appinspect==4.4.1 > /dev/null
+            splunk-appinspect inspect internetdata-*.tar.gz --mode precert --included-tags cloud \
+              --output-file appinspect.json --data-format json > /dev/null'
+          jq -e '.summary.failure == 0 and .summary.error == 0' appinspect.json

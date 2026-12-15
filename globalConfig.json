@@ -1,0 +1,114 @@
+{
+    "meta": {
+        "name": "internetdata",
+        "restRoot": "internetdata",
+        "version": "1.0.0",
+        "displayName": "InternetData",
+        "schemaVersion": "0.0.10",
+        "hideUCCVersion": true,
+        "showFooter": false,
+        "defaultView": "configuration",
+        "supportedThemes": [
+            "light",
+            "dark"
+        ]
+    },
+    "pages": {
+        "configuration": {
+            "title": "Configuration",
+            "description": "Connect your InternetData API key. Every search in Splunk then looks addresses, ASNs and domains up through it.",
+            "tabs": [
+                {
+                    "name": "account",
+                    "title": "API key",
+                    "restHandlerModule": "internetdata_rh_account",
+                    "restHandlerClass": "AccountHandler",
+                    "entity": [
+                        {
+                            "type": "text",
+                            "label": "API key",
+                            "field": "api_key",
+                            "encrypted": true,
+                            "required": true,
+                            "help": {
+                                "text": "A key with the Lookups scope, from the [[console]]. It's checked when you save, without spending a lookup.",
+                                "links": [
+                                    {
+                                        "slug": "console",
+                                        "link": "https://app.internetdata.io/api/keys",
+                                        "linkText": "InternetData console"
+                                    }
+                                ]
+                            },
+                            "validators": [
+                                {
+                                    "type": "string",
+                                    "minLength": 8,
+                                    "maxLength": 200,
+                                    "errorMsg": "That doesn't look like an InternetData API key."
+                                }
+                            ]
+                        },
+                        {
+                            "type": "custom",
+                            "label": "Status",
+                            "field": "key_status",
+                            "options": {
+                                "type": "external",
+                                "src": "key_status"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "name": "lookups",
+                    "title": "Lookups",
+                    "entity": [
+                        {
+                            "type": "text",
+                            "label": "Reuse answers for (hours)",
+                            "field": "cache_hours",
+                            "defaultValue": "24",
+                            "required": true,
+                            "help": "A looked-up answer is reused for this long before it's fetched again. 0 turns the cache off.",
+                            "validators": [
+                                {
+                                    "type": "number",
+                                    "range": [
+                                        0,
+                                        720
+                                    ],
+                                    "errorMsg": "Enter a number of hours from 0 to 720."
+                                }
+                            ]
+                        },
+                        {
+                            "type": "text",
+                            "label": "Timeout (seconds)",
+                            "field": "timeout",
+                            "defaultValue": "10",
+                            "required": true,
+                            "help": "How long one request to the API may take. Past it, events pass through without the answer, and the search says so.",
+                            "validators": [
+                                {
+                                    "type": "number",
+                                    "range": [
+                                        1,
+                                        60
+                                    ],
+                                    "errorMsg": "Enter a number of seconds from 1 to 60."
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "type": "proxyTab"
+                },
+                {
+                    "type": "loggingTab"
+                }
+            ]
+        }
+    }
+}

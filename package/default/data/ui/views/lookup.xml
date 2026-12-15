@@ -1,0 +1,167 @@
+<dashboard version="2" theme="light">
+    <label>Look up</label>
+    <description>An address, an AS or a domain, as InternetData answers it.</description>
+    <definition><![CDATA[
+{
+    "title": "Look up",
+    "description": "An address, an AS or a domain, as InternetData answers it.",
+    "inputs": {
+        "input_q": {
+            "type": "input.text",
+            "title": "Address, AS or domain",
+            "options": {
+                "token": "q",
+                "defaultValue": "8.8.8.8"
+            }
+        }
+    },
+    "defaults": {
+        "dataSources": {
+            "ds.search": {
+                "options": {
+                    "queryParameters": {
+                        "earliest": "-1m",
+                        "latest": "now"
+                    }
+                }
+            }
+        }
+    },
+    "dataSources": {
+        "ds_answer": {
+            "type": "ds.search",
+            "name": "Answer",
+            "options": {
+                "query": "| internetdatalookup \"$q$\""
+            }
+        },
+        "ds_place": {
+            "type": "ds.chain",
+            "name": "Place",
+            "options": {
+                "extend": "ds_answer",
+                "query": "| where isnotnull(country) | eval place=mvjoin(mvappend(city, region, country_name), \", \") | table place"
+            }
+        },
+        "ds_network": {
+            "type": "ds.chain",
+            "name": "Network",
+            "options": {
+                "extend": "ds_answer",
+                "query": "| eval network=case(type=\"ip\" AND isnotnull(asn), \"AS\".asn.\" \".asn_name, type=\"asn\", \"AS\".asn.\" \".name, true(), null()) | where isnotnull(network) | table network"
+            }
+        },
+        "ds_company": {
+            "type": "ds.chain",
+            "name": "Company",
+            "options": {
+                "extend": "ds_answer",
+                "query": "| where isnotnull(company_name) | table company_name"
+            }
+        },
+        "ds_signals": {
+            "type": "ds.chain",
+            "name": "Signals",
+            "options": {
+                "extend": "ds_answer",
+                "query": "| where type=\"ip\" | eval VPN=is_vpn, Proxy=is_proxy, Tor=is_tor, Relay=is_relay, Hosting=is_hosting, Bot=is_bot | fillnull value=\"-\" VPN Proxy Tor Relay Hosting Bot | table VPN Proxy Tor Relay Hosting Bot | transpose 0 column_name=Signal | rename \"row 1\" as Answer | eval Answer=case(Answer=\"true\", \"Yes\", Answer=\"false\", \"No\", true(), \"Not answered\")"
+            }
+        },
+        "ds_map": {
+            "type": "ds.chain",
+            "name": "Map",
+            "options": {
+                "extend": "ds_answer",
+                "query": "| where isnotnull(latitude) AND isnotnull(longitude) | table latitude longitude"
+            }
+        },
+        "ds_fields": {
+            "type": "ds.chain",
+            "name": "Every field",
+            "options": {
+                "extend": "ds_answer",
+                "query": "| fields - _raw _time query type | transpose 0 column_name=Field | rename \"row 1\" as Value | where isnotnull(Value) AND Value!=\"\""
+            }
+        }
+    },
+    "visualizations": {
+        "viz_place": {
+            "type": "splunk.singlevalue",
+            "title": "Where",
+            "dataSources": { "primary": "ds_place" },
+            "options": { "majorFontSize": 26 },
+            "containerOptions": { "visibility": { "hideWhenNoData": true } }
+        },
+        "viz_network": {
+            "type": "splunk.singlevalue",
+            "title": "Network",
+            "dataSources": { "primary": "ds_network" },
+            "options": { "majorFontSize": 26 },
+            "containerOptions": { "visibility": { "hideWhenNoData": true } }
+        },
+        "viz_company": {
+            "type": "splunk.singlevalue",
+            "title": "Company",
+            "dataSources": { "primary": "ds_company" },
+            "options": { "majorFontSize": 26 },
+            "containerOptions": { "visibility": { "hideWhenNoData": true } }
+        },
+        "viz_signals": {
+            "type": "splunk.table",
+            "title": "Is it hiding someone?",
+            "dataSources": { "primary": "ds_signals" },
+            "options": {
+                "columnFormat": {
+                    "Answer": {
+                        "rowBackgroundColors": "> table | seriesByName(\"Answer\") | matchValue(answerColors)"
+                    }
+                }
+            },
+            "context": {
+                "answerColors": [
+                    { "match": "Yes", "value": "#F8C8C4" },
+                    { "match": "No", "value": "#D5F0DE" },
+                    { "match": "Not answered", "value": "#EDEDED" }
+                ]
+            },
+            "containerOptions": { "visibility": { "hideWhenNoData": true } }
+        },
+        "viz_map": {
+            "type": "splunk.map",
+            "title": "On the map",
+            "dataSources": { "primary": "ds_map" },
+            "options": {
+                "zoom": 3,
+                "layers": [
+                    {
+                        "type": "marker",
+                        "latitude": "> primary | seriesByName('latitude')",
+                        "longitude": "> primary | seriesByName('longitude')"
+                    }
+                ]
+            },
+            "containerOptions": { "visibility": { "hideWhenNoData": true } }
+        },
+        "viz_fields": {
+            "type": "splunk.table",
+            "title": "Every field",
+            "description": "As the internetdata command adds them, after your prefix.",
+            "dataSources": { "primary": "ds_fields" },
+            "options": { "count": 50 }
+        }
+    },
+    "layout": {
+        "type": "grid",
+        "globalInputs": ["input_q"],
+        "structure": [
+            { "item": "viz_place", "type": "block", "position": { "x": 0, "y": 0, "w": 400, "h": 130 } },
+            { "item": "viz_network", "type": "block", "position": { "x": 400, "y": 0, "w": 400, "h": 130 } },
+            { "item": "viz_company", "type": "block", "position": { "x": 800, "y": 0, "w": 400, "h": 130 } },
+            { "item": "viz_signals", "type": "block", "position": { "x": 0, "y": 130, "w": 400, "h": 360 } },
+            { "item": "viz_map", "type": "block", "position": { "x": 400, "y": 130, "w": 800, "h": 360 } },
+            { "item": "viz_fields", "type": "block", "position": { "x": 0, "y": 490, "w": 1200, "h": 520 } }
+        ]
+    }
+}
+]]></definition>
+</dashboard>
