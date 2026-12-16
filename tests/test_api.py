@@ -7,9 +7,11 @@ import sys
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "package", "bin"))
 
+import internetdata_api  # noqa: E402
 from internetdata_api import Api, ApiError  # noqa: E402
 
 ANSWERS = {
@@ -19,14 +21,27 @@ ANSWERS = {
 
 
 class StandIn(BaseHTTPRequestHandler):
-    """Answers as the API does: a batch only for the paid key, a 401 for a wrong one."""
+    """Answers as the API does: a batch only for a paid key, a 401 for a wrong one. Other keys: "flaky" fails
+    each path's first request with a 503, "throttled" refuses it with a 429 and Retry-After 0, "slow" refuses
+    every request with Retry-After 30, "spent" with a 429 and no Retry-After, and "paid-spent" every batch
+    after the first."""
 
     seen = []
 
     def do_GET(self):
         self.seen.append(("GET", self.path, dict(self.headers)))
-        if self.headers.get("Authorization") == "Bearer wrong":
+        key = self.headers.get("Authorization")
+        first = [p for m, p, _ in self.seen].count(self.path) == 1
+        if key == "Bearer wrong":
             return self._send(401, {"error": "invalid API key"})
+        if key == "Bearer spent":
+            return self._send(429, {"error": "quota used"})
+        if key == "Bearer slow":
+            return self._send(429, {"error": "slow down"}, {"Retry-After": "30"})
+        if first and key == "Bearer flaky":
+            return self._send(503, {"error": "unavailable"})
+        if first and key == "Bearer throttled":
+            return self._send(429, {"error": "slow down"}, {"Retry-After": "0"})
         if self.path == "/api/v1/entitlement":
             return self._send(200, {"plan": {"name": "Free"}, "usage": {"requests": 3, "quota": 100}})
         ip = self.path.lstrip("/")
@@ -37,15 +52,20 @@ class StandIn(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.seen.append(("POST", self.path, dict(self.headers)))
-        if self.headers.get("Authorization") != "Bearer paid":
+        key = self.headers.get("Authorization")
+        if key == "Bearer paid-spent" and len(self.seen) > 1:
+            return self._send(429, {"error": "quota used"})
+        if key not in ("Bearer paid", "Bearer paid-spent"):
             return self._send(402, {"error": "POST /batch needs a paid plan"})
         results = {ip: ANSWERS[ip] for ip in body.get("ips", []) if ip in ANSWERS}
         errors = {ip: {"status": 400, "error": "not an IP address"} for ip in body.get("ips", []) if ip not in ANSWERS}
         return self._send(200, {"results": results, "errors": errors})
 
-    def _send(self, status, body):
+    def _send(self, status, body, headers=None):
         data = json.dumps(body).encode()
         self.send_response(status)
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -58,6 +78,8 @@ class StandIn(BaseHTTPRequestHandler):
 class ApiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        cls.no_backoff = mock.patch.object(internetdata_api, "BACKOFF", 0)
+        cls.no_backoff.start()
         cls.server = HTTPServer(("127.0.0.1", 0), StandIn)
         cls.base = "http://127.0.0.1:{}".format(cls.server.server_port)
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
@@ -65,6 +87,7 @@ class ApiTest(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.server.shutdown()
+        cls.no_backoff.stop()
 
     def setUp(self):
         StandIn.seen.clear()
@@ -101,6 +124,39 @@ class ApiTest(unittest.TestCase):
             Api("free", "1", timeout=2, base="http://127.0.0.1:9").entitlement()
         self.assertEqual(caught.exception.status, 0)
         self.assertIn("couldn't be reached", caught.exception.message)
+
+    def test_a_server_error_is_sent_again(self):
+        results, errors = Api("flaky", "1", base=self.base).lookup(ips=["8.8.8.8"])
+        self.assertEqual(results["8.8.8.8"]["asn"]["name"], "Google LLC")
+        self.assertEqual(len(StandIn.seen), 2)
+
+    def test_a_throttle_is_waited_out(self):
+        results, errors = Api("throttled", "1", base=self.base).lookup(ips=["8.8.8.8", "1.1.1.1"])
+        self.assertEqual(sorted(results), ["1.1.1.1", "8.8.8.8"])
+        self.assertEqual(errors, {})
+
+    def test_a_throttle_longer_than_the_bound_stops_the_lookup(self):
+        api = Api("slow", "1", base=self.base, throttle_budget=5)
+        results, errors = api.lookup(ips=["8.8.8.8", "1.1.1.1"])
+        self.assertEqual(results, {})
+        self.assertEqual({e.message for e in errors.values()}, {"slow down"})
+        self.assertEqual(sorted(errors), ["1.1.1.1", "8.8.8.8"])
+
+    def test_a_spent_quota_is_never_sent_again_and_stops_the_lookup(self):
+        ips = ["8.8.8.{}".format(n) for n in range(40)]
+        results, errors = Api("spent", "1", base=self.base).lookup(ips=ips)
+        self.assertEqual(results, {})
+        self.assertEqual(sorted(errors), sorted(ips))
+        self.assertEqual({e.status for e in errors.values()}, {429})
+        self.assertLessEqual(len(StandIn.seen), internetdata_api.WORKERS)
+
+    def test_answers_before_a_spent_quota_are_kept(self):
+        with mock.patch.object(internetdata_api, "BATCH_MAX", 2):
+            api = Api("paid-spent", "1", base=self.base)
+            results, errors = api.lookup(ips=["8.8.8.8", "1.1.1.1", "9.9.9.9", "4.4.4.4"])
+        self.assertEqual(sorted(results), ["1.1.1.1", "8.8.8.8"])
+        self.assertEqual({v: e.message for v, e in errors.items()},
+                         {"9.9.9.9": "quota used", "4.4.4.4": "quota used"})
 
 
 if __name__ == "__main__":
