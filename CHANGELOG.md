@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.0.2 - 2026-12-16
+
+### Fixes
+
+- Name the release notes and privacy policy by URL, so Splunkbase takes the package ([`ffdcec6`](https://github.com/internetdata/splunk-plugin/commit/ffdcec6ebd1eac17a9c35cb63a24c277e6d68b15))
+
 ## 1.0.1 - 2026-12-16
 
 ### Fixes
