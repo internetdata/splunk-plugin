@@ -2,6 +2,14 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.0.1 - 2026-12-16
+
+### Fixes
+
+- Retry server errors and throttles, and stop at a spent quota ([`8e89fe9`](https://github.com/internetdata/splunk-plugin/commit/8e89fe9dd6e1e412e481e125e92f5868dc5061c1))
+- Share one lookup among concurrent searches, and read only what they ask ([`a16d211`](https://github.com/internetdata/splunk-plugin/commit/a16d211b7391af4d8950a8d9a2331c5770dd55e0))
+- Leave Python's bytecode out of the package ([`5884d0b`](https://github.com/internetdata/splunk-plugin/commit/5884d0b9568e73b3f8dcb808e70555e1e72f76fc))
+
 ## 1.0.0 - 2026-12-15
 
 ### Features
