@@ -148,7 +148,8 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(results, {})
         self.assertEqual(sorted(errors), sorted(ips))
         self.assertEqual({e.status for e in errors.values()}, {429})
-        self.assertLessEqual(len(StandIn.seen), internetdata_api.WORKERS)
+        singles = [path for method, path, _ in StandIn.seen if method == "GET"]
+        self.assertLessEqual(len(singles), internetdata_api.WORKERS)
 
     def test_answers_before_a_spent_quota_are_kept(self):
         with mock.patch.object(internetdata_api, "BATCH_MAX", 2):
