@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.0.3 - 2026-12-16
+
+### Fixes
+
+- Center the Look up map on the address, and fit long names in the tiles ([`71a1232`](https://github.com/internetdata/splunk-plugin/commit/71a12323b048a64659a05946331a93e2f00f3f04))
+
 ## 1.0.2 - 2026-12-16
 
 ### Fixes
