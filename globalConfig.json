@@ -2,7 +2,7 @@
     "meta": {
         "name": "internetdata",
         "restRoot": "internetdata",
-        "version": "1.0.2",
+        "version": "1.0.3",
         "displayName": "InternetData",
         "schemaVersion": "0.0.10",
         "hideUCCVersion": true,

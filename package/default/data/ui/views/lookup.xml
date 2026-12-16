@@ -72,7 +72,8 @@
             "name": "Map",
             "options": {
                 "extend": "ds_answer",
-                "query": "| where isnotnull(latitude) AND isnotnull(longitude) | table latitude longitude"
+                "query": "| eval latitude=tonumber(latitude), longitude=tonumber(longitude) | where isnotnull(latitude) AND isnotnull(longitude) | table latitude longitude",
+                "enableSmartSources": true
             }
         },
         "ds_fields": {
@@ -89,21 +90,21 @@
             "type": "splunk.singlevalue",
             "title": "Where",
             "dataSources": { "primary": "ds_place" },
-            "options": { "majorFontSize": 26 },
+            "options": {},
             "containerOptions": { "visibility": { "hideWhenNoData": true } }
         },
         "viz_network": {
             "type": "splunk.singlevalue",
             "title": "Network",
             "dataSources": { "primary": "ds_network" },
-            "options": { "majorFontSize": 26 },
+            "options": {},
             "containerOptions": { "visibility": { "hideWhenNoData": true } }
         },
         "viz_company": {
             "type": "splunk.singlevalue",
             "title": "Company",
             "dataSources": { "primary": "ds_company" },
-            "options": { "majorFontSize": 26 },
+            "options": {},
             "containerOptions": { "visibility": { "hideWhenNoData": true } }
         },
         "viz_signals": {
@@ -131,7 +132,8 @@
             "title": "On the map",
             "dataSources": { "primary": "ds_map" },
             "options": {
-                "zoom": 3,
+                "zoom": 4,
+                "center": ["$Map:result.latitude$", "$Map:result.longitude$"],
                 "layers": [
                     {
                         "type": "marker",
