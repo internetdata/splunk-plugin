@@ -5,7 +5,7 @@
         "id": {
             "group": null,
             "name": "internetdata",
-            "version": "1.0.1"
+            "version": "1.0.2"
         },
         "author": [
             {
@@ -31,14 +31,14 @@
             "uri": "https://opensource.org/licenses/MIT"
         },
         "privacyPolicy": {
-            "name": null,
+            "name": "InternetData Privacy Policy",
             "text": null,
-            "uri": null
+            "uri": "https://internetdata.io/privacy"
         },
         "releaseNotes": {
-            "name": "README",
-            "text": "README.txt",
-            "uri": ""
+            "name": "Changelog",
+            "text": null,
+            "uri": "https://github.com/internetdata/splunk-plugin/blob/main/CHANGELOG.md"
         }
     },
     "dependencies": null,
