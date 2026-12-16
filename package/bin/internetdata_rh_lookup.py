@@ -18,6 +18,7 @@ import import_declare_test  # noqa: E402,F401  (puts the add-on's lib on the pat
 import json  # noqa: E402
 import time  # noqa: E402
 import urllib.parse  # noqa: E402
+from contextlib import nullcontext  # noqa: E402
 
 from solnlib import log
 from splunk.persistconn.application import PersistentServerConnectionApplication
@@ -25,9 +26,11 @@ from splunklib import client
 
 from internetdata_api import Api, ApiError
 from internetdata_conf import APP, NotConfigured, settings as _settings
+from internetdata_lock import host_lock
 
 COLLECTION = "internetdata_cache"
 PURGE_EVERY = 3600
+LOCK_WAIT = 120
 
 log.Logs.set_context(namespace=APP)
 logger = log.Logs().get_logger("internetdata_lookup")
@@ -82,32 +85,45 @@ class LookupHandler(PersistentServerConnectionApplication):
         ttl = settings["cache_hours"] * 3600
         data = _collection(token, server) if ttl > 0 else None
         cached = self._cached(data, wanted, ttl) if data is not None else {}
-        missing = {kind: [v for v in values if (kind, v) not in cached] for kind, values in wanted.items()}
-        results = {value: answer for (kind, value), answer in cached.items()}
+        results = {}
         errors = {}
         capped = False
-        if any(missing.values()):
-            fetched, failed = _api(settings).lookup(missing["ip"], missing["asn"], missing["domain"])
-            fresh = []
-            for kind, values in missing.items():
-                for value in values:
-                    if value in fetched:
-                        answer = fetched[value]
-                        results[value] = answer
-                        if answer.get("cap_reached"):
-                            capped = True
-                        else:
-                            fresh.append({"_key": kind + ":" + value, "answer": json.dumps(answer),
-                                          "fetched": time.time()})
-                    elif value in failed:
-                        errors[value] = {"status": failed[value].status, "error": failed[value].message}
-            if data is not None and fresh:
-                data.batch_save(*fresh)
-            logger.info("looked up items=%d cached=%d errors=%d capped=%s",
-                        len(fetched), len(cached), len(errors), capped)
+        missing = _missing(wanted, cached)
+        if missing:
+            with host_lock(APP + "_lookup", LOCK_WAIT) if data is not None else nullcontext():
+                if data is not None:
+                    cached.update(self._cached(data, missing, ttl))
+                    missing = _missing(missing, cached)
+                if missing:
+                    capped = self._fetch(settings, data, missing, results, errors)
+        logger.info("looked up items=%d cached=%d errors=%d capped=%s", len(results), len(cached), len(errors),
+                    capped)
+        results.update((value, answer) for (kind, value), answer in cached.items())
         if data is not None:
             self._purge(data, ttl)
         return {"results": results, "errors": errors, "capped": capped}
+
+    def _fetch(self, settings, data, missing, results, errors):
+        """Looks up what the cache lacks and stores each answer; True when an answer reported a spent quota."""
+        fetched, failed = _api(settings).lookup(missing.get("ip", ()), missing.get("asn", ()),
+                                                missing.get("domain", ()))
+        fresh = []
+        capped = False
+        for kind, values in missing.items():
+            for value in values:
+                if value in fetched:
+                    answer = fetched[value]
+                    results[value] = answer
+                    if answer.get("cap_reached"):
+                        capped = True
+                    else:
+                        fresh.append({"_key": kind + ":" + value, "answer": json.dumps(answer),
+                                      "fetched": time.time()})
+                elif value in failed:
+                    errors[value] = {"status": failed[value].status, "error": failed[value].message}
+        if data is not None and fresh:
+            data.batch_save(*fresh)
+        return capped
 
     def _cached(self, data, wanted, ttl):
         keys = [kind + ":" + value for kind, values in wanted.items() for value in values]
@@ -116,7 +132,7 @@ class LookupHandler(PersistentServerConnectionApplication):
         found = {}
         oldest = time.time() - ttl
         for start in range(0, len(keys), 500):
-            queries = [{"_key": k} for k in keys[start:start + 500]]
+            queries = [{"query": {"_key": k}} for k in keys[start:start + 500]]
             for rows in data.batch_find(*queries):
                 for row in rows:
                     if row.get("fetched", 0) >= oldest:
@@ -141,6 +157,12 @@ def _collection(token, server):
     service = client.connect(token=token, scheme=url.scheme, host=url.hostname, port=url.port,
                              owner="nobody", app=APP)
     return service.kvstore[COLLECTION].data
+
+
+def _missing(wanted, cached):
+    """What `wanted` asks for that `cached` lacks, by kind, with no empty kind."""
+    left = {kind: [v for v in values if (kind, v) not in cached] for kind, values in wanted.items()}
+    return {kind: values for kind, values in left.items() if values}
 
 
 def _unique(values):
