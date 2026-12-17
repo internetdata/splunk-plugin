@@ -7,7 +7,7 @@ The official [InternetData](https://internetdata.io) add-on for Splunk. It looks
 
 ## Getting Started
 
-1. Download `internetdata-<version>.tar.gz` from the [latest release](https://github.com/internetdata/splunk-plugin/releases/latest) and install it in Splunk with Apps > Manage Apps > Install app from file. No restart is needed.
+1. Install the add-on from [Splunkbase](https://splunkbase.splunk.com/app/10915): in Splunk, open Apps > Find More Apps, search for InternetData and click Install. Or download `internetdata-<version>.tar.gz` from the [latest release](https://github.com/internetdata/splunk-plugin/releases/latest) and install it with Apps > Manage Apps > Install app from file. No restart is needed.
 2. Create an API key in the [InternetData console](https://app.internetdata.io/api/keys), with the Lookups scope.
 3. Open Apps > InternetData > Configuration and save the key. It's checked as you save, and the Status line shows what it has used.
 
