@@ -32,7 +32,7 @@
             "type": "ds.search",
             "name": "Answer",
             "options": {
-                "query": "| internetdatalookup \"$q$\""
+                "query": "| internetdatalookup $q|s$"
             }
         },
         "ds_place": {
