@@ -2,6 +2,12 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.0.4 - 2026-12-20
+
+### Fixes
+
+- Quote the value in the Look up dashboard's search ([`acf5db2`](https://github.com/internetdata/splunk-plugin/commit/acf5db268afe0e0adde7ba45e5e2ce818c255bf5))
+
 ## 1.0.3 - 2026-12-16
 
 ### Fixes
