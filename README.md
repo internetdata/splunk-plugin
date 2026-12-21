@@ -1,14 +1,14 @@
-# [<img src="https://s3.internetdata.io/internetdata-public/brand/mark.svg" alt="InternetData" height="28"/>](https://internetdata.io/) InternetData for Splunk
+# [<img src="https://s3.internetdata.io/internetdata-public/brand/mark.svg" alt="InternetData" height="28"/>](https://internetdata.io/?utm_source=readme&utm_medium=referral&utm_campaign=splunk-plugin) InternetData for Splunk
 
 [![release](https://img.shields.io/github/v/release/internetdata/splunk-plugin)](CHANGELOG.md)
 [![license](https://img.shields.io/github/license/internetdata/splunk-plugin)](LICENSE)
 
-The official [InternetData](https://internetdata.io) add-on for Splunk. It looks up the IP addresses, ASNs and domains in your events: where an address is, whose network and company it belongs to, and whether it's a VPN, proxy, Tor exit, relay or hosting address.
+The official [InternetData](https://internetdata.io/?utm_source=readme&utm_medium=referral&utm_campaign=splunk-plugin) add-on for Splunk. It looks up the IP addresses, ASNs and domains in your events: where an address is, whose network and company it belongs to, and whether it's a VPN, proxy, Tor exit, relay or hosting address.
 
 ## Getting Started
 
 1. Install the add-on from [Splunkbase](https://splunkbase.splunk.com/app/10915): in Splunk, open Apps > Find More Apps, search for InternetData and click Install. Or download `internetdata-<version>.tar.gz` from the [latest release](https://github.com/internetdata/splunk-plugin/releases/latest) and install it with Apps > Manage Apps > Install app from file. No restart is needed.
-2. Create an API key in the [InternetData console](https://app.internetdata.io/api/keys), with the Lookups scope.
+2. Create an API key in the [InternetData console](https://app.internetdata.io/api/keys?utm_source=readme&utm_medium=referral&utm_campaign=splunk-plugin), with the Lookups scope.
 3. Open Apps > InternetData > Configuration and save the key. It's checked as you save, and the Status line shows what it has used.
 
 Then add the answer to any search by naming the field that holds the address:
@@ -57,7 +57,7 @@ There are official InternetData client libraries available for many languages in
 
 Geolocation, anonymity, ownership, network, service and domain data for any IP address, AS or domain, by API or as databases you download.
 
-[<picture><source media="(prefers-color-scheme: dark)" srcset="https://s3.internetdata.io/internetdata-public/brand/logo-dark.svg"><img src="https://s3.internetdata.io/internetdata-public/brand/logo.svg" alt="InternetData" height="40"/></picture>](https://internetdata.io/)
+[<picture><source media="(prefers-color-scheme: dark)" srcset="https://s3.internetdata.io/internetdata-public/brand/logo-dark.svg"><img src="https://s3.internetdata.io/internetdata-public/brand/logo.svg" alt="InternetData" height="40"/></picture>](https://internetdata.io/?utm_source=readme&utm_medium=referral&utm_campaign=splunk-plugin)
 
 ## License
 
