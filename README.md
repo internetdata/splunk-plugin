@@ -3,7 +3,7 @@
 [![release](https://img.shields.io/github/v/release/internetdata/splunk-plugin)](CHANGELOG.md)
 [![license](https://img.shields.io/github/license/internetdata/splunk-plugin)](LICENSE)
 
-The official [InternetData](https://internetdata.io/?utm_source=readme&utm_medium=referral&utm_campaign=splunk-plugin) add-on for Splunk. It looks up the IP addresses, ASNs and domains in your events: where an address is, whose network and company it belongs to, and whether it's a VPN, proxy, Tor exit, relay or hosting address.
+The official [InternetData](https://internetdata.io/?utm_source=readme&utm_medium=referral&utm_campaign=splunk-plugin) add-on for Splunk. It looks up the IP addresses, ASNs and domains in your events: where an address is, whose network and company it belongs to, and whether it's a VPN, proxy, Tor node, relay or hosting address.
 
 ## Getting Started
 
