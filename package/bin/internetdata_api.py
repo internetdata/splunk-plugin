@@ -3,7 +3,7 @@
 The standard library alone, since Splunk 9 runs its apps on Python 3.9: a batch of up to 1,000 items a call, or,
 on a key whose plan has no batch, single lookups a few at a time. Every request names the add-on first in its
 User-Agent, so the API's usage counts its lookups. A server error or a failed connection is sent again
-twice, and a 429 with Retry-After (a throttle, such as a free key's per-minute limit) is waited out within a
+twice, and a 429 with Retry-After (a burst, over within a minute) is waited out within a
 bound; a 429 without it is a spent quota, never sent again.
 """
 
