@@ -8,6 +8,7 @@ bound; a 429 without it is a spent quota, never sent again.
 """
 
 import email.utils
+import hashlib
 import json
 import threading
 import time
@@ -147,6 +148,12 @@ class Api:
         except (urllib.error.URLError, OSError, ValueError) as err:
             reason = getattr(err, "reason", err)
             raise ApiError(0, "InternetData's API couldn't be reached: {}".format(reason)) from None
+
+
+def cache_key(api_key, kind, value):
+    """Where one answer is cached. A plan decides what an answer holds, so another key never reads it: this names
+    the API key by a part of its hash."""
+    return ":".join((hashlib.sha256(api_key.encode()).hexdigest()[:16], kind, value))
 
 
 def _message(err):

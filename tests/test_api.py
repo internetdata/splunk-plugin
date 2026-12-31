@@ -12,7 +12,7 @@ from unittest import mock
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "package", "bin"))
 
 import internetdata_api  # noqa: E402
-from internetdata_api import Api, ApiError  # noqa: E402
+from internetdata_api import Api, ApiError, cache_key  # noqa: E402
 
 ANSWERS = {
     "8.8.8.8": {"ip": "8.8.8.8", "location": {"country": "US"}, "asn": {"asn": 15169, "name": "Google LLC"}},
@@ -158,6 +158,16 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(sorted(results), ["1.1.1.1", "8.8.8.8"])
         self.assertEqual({v: e.message for v, e in errors.items()},
                          {"9.9.9.9": "quota used", "4.4.4.4": "quota used"})
+
+
+
+class CacheKeyTest(unittest.TestCase):
+    def test_another_key_or_kind_has_its_own_and_none_shows_the_key(self):
+        mine = cache_key("free-key", "ip", "2001:db8::7")
+        self.assertEqual(mine, cache_key("free-key", "ip", "2001:db8::7"))
+        self.assertNotEqual(mine, cache_key("paid-key", "ip", "2001:db8::7"))
+        self.assertNotEqual(cache_key("free-key", "ip", "15169"), cache_key("free-key", "asn", "15169"))
+        self.assertNotIn("free-key", mine)
 
 
 if __name__ == "__main__":

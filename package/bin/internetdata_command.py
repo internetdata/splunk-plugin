@@ -1,4 +1,4 @@
-"""| internetdata <field> [<field> ...] [fields=core|all|<names>] [prefix=<text>]
+"""| internetdata <field> [<field> ...] [fields=core|all|"<names>"] [prefix=<text>]
 
 Looks up the address in each named field of every event and adds the answer's fields beside it, as
 `<field>_country`, `<field>_is_vpn` and so on (`prefix` sets another). One request per chunk of events, each
@@ -29,6 +29,11 @@ class InternetDataCommand(StreamingCommand):
     prefix = Option(doc="what each added field starts with, the looked-up field's name and _ by default",
                     default=None)
 
+    def prepare(self):
+        # Splunk extracts only the fields a search names, so without this `| internetdata src_ip | stats count by
+        # src_ip_country` gets events that have no src_ip.
+        self.configuration.required_fields = list(self.fieldnames)
+
     def stream(self, records):
         if not self.fieldnames:
             raise ValueError("Name the field that holds the address, as in: | internetdata src_ip")
@@ -40,6 +45,7 @@ class InternetDataCommand(StreamingCommand):
                 if value:
                     addresses.append(value)
         answers = self._answers(addresses) if addresses else {}
+        added = {}
         for record in records:
             for name in self.fieldnames:
                 answer = answers.get(_first(record.get(name)))
@@ -47,6 +53,11 @@ class InternetDataCommand(StreamingCommand):
                 if answer is not None:
                     for field, value in pick(flatten(answer), self.fields).items():
                         record[prefix + field] = value
+                        added[prefix + field] = None
+        # splunklib takes a chunk's columns from its first record alone, so every record has to hold all of them.
+        for record in records:
+            for field in added:
+                record.setdefault(field, None)
             yield record
 
     def _answers(self, addresses):

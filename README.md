@@ -19,12 +19,12 @@ index=web | internetdata clientip | table clientip clientip_country clientip_asn
 
 ## Commands
 
-`| internetdata <field> [<field> ...] [fields=core|all|<names>] [prefix=<text>]` looks up the address in each named field and adds the answer beside it, as `<field>_country`, `<field>_asn_name`, `<field>_is_vpn` and so on. `fields=core`, the default, adds location, network, company and the anonymity flags; `fields=all` adds every field of the answer; or name the ones you want, comma-separated. `prefix=` changes what the added fields start with.
+`| internetdata <field> [<field> ...] [fields=core|all|"<names>"] [prefix=<text>]` looks up the address in each named field and adds the answer beside it, as `<field>_country`, `<field>_asn_name`, `<field>_is_vpn` and so on. `fields=core`, the default, adds location, network, company and the anonymity flags; `fields=all` adds every field of the answer; or name the ones you want, comma-separated and in quotes, since Splunk ends an unquoted list at its first comma. `prefix=` changes what the added fields start with.
 
 `| internetdatalookup <value> [...]` answers each address, AS (`AS15169` or `15169`) or domain given as one event with every field, the answer's JSON as its text.
 
 ```
-index=firewall | internetdata src_ip dest_ip fields=country,asn_name | stats count by src_ip_country
+index=firewall | internetdata src_ip dest_ip fields="country,asn_name" | stats count by src_ip_country
 | internetdata src_ip | where `internetdata_anonymous(src_ip_)`
 | internetdatalookup 8.8.8.8 AS15169 example.com
 ```
@@ -39,7 +39,7 @@ A true or false is the string `"true"` or `"false"`, so compare it quoted: `wher
 
 ## How it works
 
-Each search sends its addresses, once each, to the add-on's own REST endpoint, which holds the key and asks InternetData, up to 1,000 at a time where the key allows it. Answers are kept in the KV store for 24 hours by default (Configuration > Lookups), so a repeat costs nothing. When InternetData can't answer, events pass through unchanged and the search shows why.
+Each search sends its addresses, once each, to the add-on's own REST endpoint, which holds the key and asks InternetData, up to 1,000 at a time where the key allows it. Answers are kept in the KV store for 24 hours by default (Configuration > Lookups), so a repeat costs nothing. An answer is kept for the key it was looked up with, so a new key starts afresh. When InternetData can't answer, events pass through unchanged and the search shows why.
 
 Searches never read the key, so users don't need the `list_storage_passwords` capability. Who may look up is the app's `internetdata_lookup` capability, which the user, power and admin roles have; remove it from a role to stop it. A proxy, if Splunk needs one, goes under Configuration > Proxy.
 

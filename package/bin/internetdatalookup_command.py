@@ -48,14 +48,23 @@ class InternetDataLookupCommand(GeneratingCommand):
         results = answer.get("results") or {}
         errors = answer.get("errors") or {}
         now = time.time()
+        records = []
         for value in values:
             if value in results:
                 record = {"_time": now, "query": value, "type": kinds[value],
                           "_raw": json.dumps(results[value], separators=(",", ":"))}
-                record.update(pick(flatten(results[value]), self.fields, kinds[value]))
-                yield record
+                found = flatten(results[value])
+                # `type` says what was looked up, so an AS's own is `asn_type`, as in an address's answer.
+                if "type" in found:
+                    found[kinds[value] + "_type"] = found.pop("type")
+                record.update(pick(found, self.fields, kinds[value]), type=kinds[value])
+                records.append(record)
             elif value in errors:
                 self.write_warning("{}: {}".format(value, errors[value].get("error")))
+        # splunklib takes the columns from the first record alone, and an AS and a domain have fields of their own.
+        columns = dict.fromkeys(field for record in records for field in record)
+        for record in records:
+            yield {field: record.get(field) for field in columns}
 
 
 def _kind(value):

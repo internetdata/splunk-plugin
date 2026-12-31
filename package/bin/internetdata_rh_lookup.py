@@ -24,7 +24,7 @@ from solnlib import log
 from splunk.persistconn.application import PersistentServerConnectionApplication
 from splunklib import client
 
-from internetdata_api import Api, ApiError
+from internetdata_api import Api, ApiError, cache_key
 from internetdata_conf import APP, NotConfigured, settings as _settings
 from internetdata_lock import host_lock
 
@@ -84,7 +84,7 @@ class LookupHandler(PersistentServerConnectionApplication):
         }
         ttl = settings["cache_hours"] * 3600
         data = _collection(token, server) if ttl > 0 else None
-        cached = self._cached(data, wanted, ttl) if data is not None else {}
+        cached = self._cached(settings, data, wanted, ttl) if data is not None else {}
         results = {}
         errors = {}
         capped = False
@@ -92,7 +92,7 @@ class LookupHandler(PersistentServerConnectionApplication):
         if missing:
             with host_lock(APP + "_lookup", LOCK_WAIT) if data is not None else nullcontext():
                 if data is not None:
-                    cached.update(self._cached(data, missing, ttl))
+                    cached.update(self._cached(settings, data, missing, ttl))
                     missing = _missing(missing, cached)
                 if missing:
                     capped = self._fetch(settings, data, missing, results, errors)
@@ -117,16 +117,18 @@ class LookupHandler(PersistentServerConnectionApplication):
                     if answer.get("cap_reached"):
                         capped = True
                     else:
-                        fresh.append({"_key": kind + ":" + value, "answer": json.dumps(answer),
-                                      "fetched": time.time()})
+                        fresh.append({"_key": cache_key(settings["api_key"], kind, value),
+                                      "answer": json.dumps(answer), "fetched": time.time()})
                 elif value in failed:
                     errors[value] = {"status": failed[value].status, "error": failed[value].message}
         if data is not None and fresh:
             data.batch_save(*fresh)
         return capped
 
-    def _cached(self, data, wanted, ttl):
-        keys = [kind + ":" + value for kind, values in wanted.items() for value in values]
+    def _cached(self, settings, data, wanted, ttl):
+        items = {cache_key(settings["api_key"], kind, value): (kind, value)
+                 for kind, values in wanted.items() for value in values}
+        keys = list(items)
         if not keys:
             return {}
         found = {}
@@ -136,8 +138,7 @@ class LookupHandler(PersistentServerConnectionApplication):
             for rows in data.batch_find(*queries):
                 for row in rows:
                     if row.get("fetched", 0) >= oldest:
-                        kind, _, value = row["_key"].partition(":")
-                        found[(kind, value)] = json.loads(row["answer"])
+                        found[items[row["_key"]]] = json.loads(row["answer"])
         return found
 
     def _purge(self, data, ttl):

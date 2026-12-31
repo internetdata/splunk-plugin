@@ -4,7 +4,7 @@
 # what they answer. One throwaway Splunk per version, which accepts Splunk's General Terms and license for that
 # instance alone.
 #
-#   INTERNETDATA_KEY=... scripts/e2e.sh [<splunk version>...]   (10.2.10 by default)
+#   INTERNETDATA_KEY=... [INTERNETDATA_PAID_KEY=...] scripts/e2e.sh [<splunk version>...]   (10.2.10 by default)
 
 set -euo pipefail
 
@@ -49,8 +49,40 @@ function run_in() {
     expect "$name" "$password" \
         '| makeresults count=2 | streamstats count | eval src_ip=if(count=1, "8.8.8.8", "1.1.1.1") | internetdata src_ip | table src_ip src_ip_country src_ip_asn' \
         '(.src_ip == "8.8.8.8" and .src_ip_asn == "15169") or (.src_ip == "1.1.1.1" and .src_ip_asn == "13335")'
-    expect "$name" "$password" '| internetdatalookup AS15169 example.com 8.8.4.4 | table query type asn name domain' \
-        '(.type == "asn" and .name != null) or (.type == "domain" and .domain == "example.com") or (.type == "ip" and .asn == "15169")'
+    expect "$name" "$password" \
+        '| makeresults | eval ip=split(",not-an-address,8.8.8.8,1.1.1.1", ",") | mvexpand ip | internetdata ip | stats count(ip_country) as answered' \
+        '.answered == "2"'
+    expect "$name" "$password" '| makeresults | eval ip="8.8.8.8" | internetdata ip fields="country,asn_name" | table ip_country ip_asn_name' \
+        '.ip_country == "US" and (.ip_asn_name | length > 0)'
+
+    # Indexed events, whose fields Splunk extracts only when a search names them. The first has no address.
+    local event
+    for event in 'user=ann action=none' 'user=bob src_ip=8.8.8.8' 'user=eve src_ip=1.1.1.1'; do
+        docker exec "$name" curl -sk -u "admin:${password}" --data-binary "$event" \
+            'https://127.0.0.1:8089/services/receivers/simple?index=main&sourcetype=internetdata_e2e' > /dev/null
+        sleep 1
+    done
+    local indexed='search index=main sourcetype=internetdata_e2e'
+    for _ in $(seq 20); do
+        search "$name" "$password" "${indexed} | stats count" | grep -q '"count":"3"' && break
+        sleep 1
+    done
+    expect "$name" "$password" "${indexed} | internetdata src_ip | stats count by src_ip_country | stats sum(count) as events" \
+        '.events == "2"'
+    expect "$name" "$password" "${indexed} | internetdata src_ip | stats count(src_ip_asn) as answered values(user) as users" \
+        '.answered == "2" and (.users | length == 3)'
+
+    # A second key, of a plan that answers more, must not be given what the first one's lookups left in the cache.
+    if [ -n "${INTERNETDATA_PAID_KEY:-}" ]; then
+        expect "$name" "$password" '| makeresults | eval ip="8.8.8.8" | internetdata ip | fillnull value=none ip_is_hosting | table ip_is_hosting' \
+            '.ip_is_hosting == "none"'
+        printf '%s' "$INTERNETDATA_PAID_KEY" | settings "$name" "$password" | grep -q '"account"' ||
+            { echo "the second key was not saved" >&2; return 1; }
+        expect "$name" "$password" '| makeresults | eval ip="8.8.8.8" | internetdata ip | table ip_is_hosting' '.ip_is_hosting == "true"'
+    fi
+    expect "$name" "$password" '| internetdatalookup AS15169 example.com 8.8.4.4 | table query type asn asn_type name domain has_mx country' \
+        '(.type == "asn" and .name != null) or (.type == "domain" and .has_mx == "true") or (.type == "ip" and .country == "US")'
+    expect "$name" "$password" '| internetdatalookup AS15169 fields="name,type" | table type name' '.type == "asn" and .name != null'
 }
 
 function settings() {
@@ -58,11 +90,15 @@ function settings() {
         https://127.0.0.1:8089/servicesNS/nobody/internetdata/internetdata_settings/account?output_mode=json"
 }
 
+function search() {
+    docker exec "$1" curl -sk -u "admin:$2" --data-urlencode "search=$3" -d output_mode=json -d earliest_time=-5m \
+        https://127.0.0.1:8089/servicesNS/admin/internetdata/search/jobs/export
+}
+
 # Every result of the search must pass the jq test, and there must be at least one.
 function expect() {
     local name="$1" password="$2" search="$3" test="$4" out
-    out="$(docker exec "$name" curl -sk -u "admin:${password}" --data-urlencode "search=${search}" \
-        -d output_mode=json -d earliest_time=-1m https://127.0.0.1:8089/servicesNS/admin/internetdata/search/jobs/export)"
+    out="$(search "$name" "$password" "$search")"
     local results
     results="$(jq -c 'select(.result) | .result' <<< "$out")"
     [ -n "$results" ] || { echo "no results for: ${search}"$'\n'"${out}" >&2; return 1; }
