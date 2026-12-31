@@ -2,6 +2,16 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.0.5 - 2026-12-31
+
+### Fixes
+
+- `internetdata` answers where no other part of the search names the address field, as in `index=auth | internetdata src_ip | stats count by src_ip_country` ([`f7b49ec`](https://github.com/internetdata/splunk-plugin/commit/f7b49ecf03f7e7946ae0da74b43e936d78b4b99b))
+- One event without a usable address no longer takes the answers off the others searched with it ([`f7b49ec`](https://github.com/internetdata/splunk-plugin/commit/f7b49ecf03f7e7946ae0da74b43e936d78b4b99b))
+- A new API key's searches no longer get what the old key's lookups left in the cache ([`f7b49ec`](https://github.com/internetdata/splunk-plugin/commit/f7b49ecf03f7e7946ae0da74b43e936d78b4b99b))
+- `internetdatalookup` keeps every field when an address, an AS and a domain are looked up together, and an AS's own type is `asn_type`, so `type` always says what was looked up ([`f7b49ec`](https://github.com/internetdata/splunk-plugin/commit/f7b49ecf03f7e7946ae0da74b43e936d78b4b99b))
+- Write a list in `fields=` in quotes, as in `fields="country,asn_name"`: Splunk ends an unquoted one at its first comma ([`f7b49ec`](https://github.com/internetdata/splunk-plugin/commit/f7b49ecf03f7e7946ae0da74b43e936d78b4b99b))
+
 ## 1.0.4 - 2026-12-20
 
 ### Fixes
