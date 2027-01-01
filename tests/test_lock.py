@@ -1,5 +1,6 @@
 """The lookup endpoint's processes share one fetch: python -m unittest discover -s tests"""
 
+import errno
 import multiprocessing
 import os
 import shutil
@@ -7,9 +8,11 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "package", "bin"))
 
+import internetdata_lock  # noqa: E402
 from internetdata_lock import Claims, run_dir  # noqa: E402
 
 
@@ -36,6 +39,18 @@ def hold(directory, keys, holding):
     with Claims(directory).take(keys):
         holding.set()
         time.sleep(30)
+
+
+def full_disk(real):
+    """open() on a disk with no room: a claim's text is refused at each flush, closing included."""
+
+    def opened(path, *args, **kwargs):
+        if str(path).endswith(".claim") and args and args[0] == "w+":
+            real(path, "w").close()
+            return real("/dev/full", "w")
+        return real(path, *args, **kwargs)
+
+    return opened
 
 
 class ClaimsTest(unittest.TestCase):
@@ -76,7 +91,7 @@ class ClaimsTest(unittest.TestCase):
     def test_a_holder_that_outlasts_the_wait_delays_and_never_blocks(self):
         with Claims(self.claims).take(["a"]):
             began = time.monotonic()
-            Claims(self.claims).wait(["a"], began + 0.3)
+            self.assertFalse(Claims(self.claims).wait(["a"], began + 0.3))
             self.assertGreaterEqual(time.monotonic() - began, 0.3)
 
     def test_a_process_that_was_killed_holds_nothing(self):
@@ -98,6 +113,21 @@ class ClaimsTest(unittest.TestCase):
         with claims.take(["a"]) as (mine, theirs):
             self.assertEqual((mine, theirs), ({"a"}, set()))
         claims.wait(["a"], time.monotonic() + 5)
+
+    def test_a_file_system_without_locks_makes_nobody_wait(self):
+        began = time.monotonic()
+        with mock.patch.object(internetdata_lock.fcntl, "flock", side_effect=OSError(errno.ENOLCK, "No locks available")):
+            with Claims(self.claims).take(["a"]) as (mine, theirs):
+                self.assertEqual((mine, theirs), ({"a"}, set()))
+            self.assertTrue(Claims(self.claims).wait(["a"], began + 5))
+        self.assertLess(time.monotonic() - began, 1)
+
+    def test_a_full_disk_fails_no_search(self):
+        with mock.patch.object(internetdata_lock.json, "dumps", return_value="x" * 10):
+            with mock.patch("builtins.open", side_effect=full_disk(open)):
+                with Claims(self.claims).take(["a"]) as (mine, theirs):
+                    self.assertEqual((mine, theirs), ({"a"}, set()))
+        self.assertEqual(os.listdir(self.claims), ["turn.lock"])
 
     def test_claims_live_under_splunks_own_var_run(self):
         before = os.environ.get("SPLUNK_HOME")

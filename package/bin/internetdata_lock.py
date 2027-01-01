@@ -64,20 +64,25 @@ class Claims:
             yield mine, theirs
         finally:
             if handle is not None:
-                # Closing lets go of the lock.
-                handle.close()
+                try:
+                    # Closing lets go of the lock, and writes what a full disk refused once already.
+                    handle.close()
+                except OSError:
+                    pass
                 _remove(path)
 
     def wait(self, keys, deadline):
-        """Waits until no other process holds any of `keys`, or until `deadline`, on the monotonic clock."""
+        """Waits until no other process holds any of `keys`, or until `deadline`, on the monotonic clock. False when
+        one still did then."""
         while time.monotonic() < deadline:
             try:
                 with self._turn() as turn:
                     if turn and not self._held() & set(keys):
-                        return
+                        return True
             except OSError:
-                return
+                return True
             time.sleep(POLL * 2)
+        return False
 
     @contextmanager
     def _turn(self):
@@ -109,7 +114,8 @@ class Claims:
 
 
 def _try_lock(handle):
-    """Whether the file's lock was free, and is now this handle's until it is closed."""
+    """Whether the file's lock was free, and is now this handle's until it is closed. A file system that has no
+    locks raises, rather than look like a holder that never lets go."""
     try:
         if os.name == "nt":
             handle.seek(LOCKED_BYTE)
@@ -120,7 +126,7 @@ def _try_lock(handle):
         else:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return True
-    except OSError:
+    except (BlockingIOError, PermissionError):
         return False
 
 

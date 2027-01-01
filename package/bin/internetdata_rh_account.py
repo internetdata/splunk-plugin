@@ -33,11 +33,14 @@ class AccountHandler(AdminExternalHandler):
         if not key or key == UNCHANGED:
             return
         try:
-            # Once: Splunk's web interface waits 30 seconds for this save, and would never show why it failed.
-            Api(key, "setup", timeout=10, proxy=self._proxy(), retries=0).entitlement()
+            # Twice at most: Splunk's web interface waits 30 seconds for this save, and then never shows why it failed.
+            Api(key, "setup", timeout=10, proxy=self._proxy(), retries=1).entitlement()
         except ApiError as err:
             if err.status == 0:
                 raise admin.ArgValidationException(err.message + " Check the Proxy tab if Splunk needs one.")
+            if err.status >= 500:
+                raise admin.ArgValidationException("InternetData couldn't check this key just now: " + err.message
+                                                   + " Save it again in a minute.")
             raise admin.ArgValidationException("InternetData refused this key: " + err.message)
 
     def _proxy(self):

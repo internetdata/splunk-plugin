@@ -3,6 +3,7 @@ Splunk 9's Python 3.9 as on Splunk 10's 3.13: python -m unittest discover -s tes
 
 import json
 import os
+import socket
 import sys
 import threading
 import time
@@ -26,7 +27,8 @@ class StandIn(BaseHTTPRequestHandler):
     each path's first request with a 503, "throttled" refuses it with a 429 and Retry-After 0, "slow" refuses
     every request with Retry-After 30, "spent" with a 429 and no Retry-After, and "paid-spent" every batch
     after the first. "late" answers a batch after a second, "one-bad" fails 8.8.4.4 alone and "down" everything, each
-    with a 503, and "paced" refuses every second request with Retry-After 0.25."""
+    with a 503, and "paced" refuses each path's first request with Retry-After 0.25. "first-502" and "first-lost" fail the first
+    batch, by a 502 and by hanging up, and "all-502" every one."""
 
     seen = []
 
@@ -65,7 +67,11 @@ class StandIn(BaseHTTPRequestHandler):
             return self._send(429, {"error": "quota used"})
         if key == "Bearer late":
             time.sleep(1)
-        if key not in ("Bearer paid", "Bearer paid-spent", "Bearer late"):
+        if key == "Bearer all-502" or (key == "Bearer first-502" and len(self.seen) == 1):
+            return self._send(502, {"error": "bad gateway"})
+        if key == "Bearer first-lost" and len(self.seen) == 1:
+            return self.connection.close()
+        if key not in ("Bearer paid", "Bearer paid-spent", "Bearer late", "Bearer first-502", "Bearer first-lost"):
             return self._send(402, {"error": "POST /batch needs a paid plan"})
         results = {ip: ANSWERS[ip] for ip in body.get("ips", []) if ip in ANSWERS}
         errors = {ip: {"status": 400, "error": "not an IP address"} for ip in body.get("ips", []) if ip not in ANSWERS}
@@ -192,7 +198,43 @@ class ApiTest(unittest.TestCase):
         with mock.patch.object(internetdata_api, "WORKERS", 1):
             results, errors = Api("down", "1", base=self.base).lookup(ips=ips)
         self.assertEqual(sorted(errors), sorted(ips))
-        self.assertEqual(len({p for m, p, _ in StandIn.seen if m == "GET"}), internetdata_api.FAILED_IN_A_ROW)
+        # One more than the workers, which fail side by side.
+        self.assertEqual(len({p for m, p, _ in StandIn.seen if m == "GET"}), 2)
+
+    def test_as_many_bad_addresses_as_workers_stop_nothing(self):
+        bad = ["8.8.4.4"]
+        with mock.patch.object(internetdata_api, "WORKERS", 1):
+            results, errors = Api("one-bad", "1", base=self.base).lookup(ips=bad + ["8.8.8.8"])
+        self.assertEqual((sorted(results), sorted(errors)), (["8.8.8.8"], bad))
+
+    def test_a_failed_batch_keeps_none_of_the_others_back(self):
+        for key, batches in (("first-502", 2), ("first-lost", 2)):
+            StandIn.seen.clear()
+            with mock.patch.object(internetdata_api, "BATCH_MAX", 2):
+                results, errors = Api(key, "1", base=self.base).lookup(ips=["9.9.9.9", "4.4.4.4", "8.8.8.8", "1.1.1.1"])
+            self.assertEqual(sorted(results), ["1.1.1.1", "8.8.8.8"], key)
+            self.assertEqual(sorted(errors), ["4.4.4.4", "9.9.9.9"], key)
+            self.assertEqual(len(StandIn.seen), batches, key)
+
+    def test_batches_that_all_fail_stop_the_lookup(self):
+        ips = ["8.8.8.{}".format(n) for n in range(20)]
+        with mock.patch.object(internetdata_api, "BATCH_MAX", 2):
+            results, errors = Api("all-502", "1", base=self.base).lookup(ips=ips)
+        self.assertEqual(sorted(errors), sorted(ips))
+        self.assertEqual(len(StandIn.seen), internetdata_api.FAILED_BATCHES)
+
+    def test_connecting_has_the_short_wait_and_the_answer_the_long_one(self):
+        waits = []
+        real = socket.socket.settimeout
+
+        def settimeout(sock, wait):
+            waits.append(wait)
+            return real(sock, wait)
+
+        with mock.patch.object(socket.socket, "settimeout", settimeout):
+            Api("paid", "1", timeout=3, base=self.base).lookup(ips=["8.8.8.8", "1.1.1.1"])
+        mine = [wait for wait in waits if wait in (3, internetdata_api.BATCH_TIMEOUT)]
+        self.assertEqual(mine, [3, internetdata_api.BATCH_TIMEOUT])
 
     def test_a_check_of_a_key_is_sent_once(self):
         with self.assertRaises(ApiError):

@@ -29,7 +29,7 @@ from internetdata_lock import Claims, run_dir
 
 COLLECTION = "internetdata_cache"
 PURGE_EVERY = 3600
-# How long a search waits for addresses another is fetching before it fetches them itself.
+# How long a search waits for addresses another is fetching before it fetches them itself, from when its own are in.
 CLAIM_WAIT = 120
 
 log.Logs.set_context(namespace=APP)
@@ -93,9 +93,9 @@ class LookupHandler(PersistentServerConnectionApplication):
         if data is None:
             capped = bool(missing) and self._fetch(settings, data, missing, results, errors)
         else:
-            deadline = time.monotonic() + CLAIM_WAIT
+            patient = True
             while missing:
-                missing, more = self._share(settings, data, missing, ttl, deadline, cached, results, errors)
+                missing, more, patient = self._share(settings, data, missing, ttl, patient, cached, results, errors)
                 capped = capped or more
         logger.info("looked up items=%d cached=%d errors=%d capped=%s", len(results), len(cached), len(errors),
                     capped)
@@ -104,16 +104,15 @@ class LookupHandler(PersistentServerConnectionApplication):
             self._purge(data, ttl)
         return {"results": results, "errors": errors, "capped": capped}
 
-    def _share(self, settings, data, missing, ttl, deadline, cached, results, errors):
+    def _share(self, settings, data, missing, ttl, patient, cached, results, errors):
         """Fetches what no other search on this host is fetching, then waits for the rest and reads it from the cache.
-        Answers what is still missing, which its other search couldn't get, and whether the quota is spent."""
+        Answers what is still missing, whether the quota is spent, and whether the other searches were done in time:
+        when they weren't, the next round isn't `patient` and takes everything itself."""
         keys = {cache_key(settings["api_key"], kind, value): (kind, value)
                 for kind, values in missing.items() for value in values}
         capped = False
-        # Past the deadline nothing is left to another search.
-        waits = time.monotonic() < deadline
         with self._claims.take(keys) as (mine, theirs):
-            if not waits:
+            if not patient:
                 mine, theirs = set(keys), set()
             ours = _by_kind(keys[key] for key in keys if key in mine)
             # Another search may have stored some between our first look and the claim.
@@ -122,11 +121,11 @@ class LookupHandler(PersistentServerConnectionApplication):
             if ours:
                 capped = self._fetch(settings, data, ours, results, errors)
         if not theirs:
-            return {}, capped
-        self._claims.wait(theirs, deadline)
+            return {}, capped, True
+        done = self._claims.wait(theirs, time.monotonic() + CLAIM_WAIT)
         left = _by_kind(keys[key] for key in keys if key in theirs)
         cached.update(self._cached(settings, data, left, ttl))
-        return _missing(left, cached), capped
+        return _missing(left, cached), capped, done
 
     def _fetch(self, settings, data, missing, results, errors):
         """Looks up what the cache lacks and stores each answer; True when an answer reported a spent quota."""

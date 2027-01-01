@@ -25,10 +25,10 @@ WORKERS = 8
 RETRIES = 2
 BACKOFF = 0.5
 THROTTLE_BUDGET = 60.0
-# A batch of 1,000 takes the API longer than one address does.
+# A batch of 1,000 takes the API longer than one address does. Connecting takes no longer.
 BATCH_TIMEOUT = 60.0
-# How many items in a row may fail on the API's side before the rest aren't tried.
-FAILED_IN_A_ROW = 3
+# How many batches in a row may fail on the API's side before the rest aren't tried.
+FAILED_BATCHES = 3
 
 
 class ApiError(Exception):
@@ -52,7 +52,7 @@ class Api:
         self._base = base.rstrip("/")
         # An empty mapping turns off the environment's proxies too, so only the one configured is used.
         proxies = {"http": proxy, "https": proxy} if proxy else {}
-        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler(proxies))
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler(proxies), *_connecting_within(timeout))
         self._batch = True
         self._retries = retries
         self._budget = throttle_budget
@@ -63,19 +63,28 @@ class Api:
         return self._call("GET", "/api/v1/entitlement")
 
     def lookup(self, ips=(), asns=(), domains=()):
-        """Each item's answer and error, keyed by the string asked for. A wrong key raises; any other failure
-        of a whole call stops the lookup, and each item not yet answered carries it as its error."""
+        """Each item's answer and error, keyed by the string asked for. A wrong key raises. A spent quota, an API that
+        can't be reached and several failures in a row stop the lookup, and each item not yet answered carries the
+        last one as its error."""
         items = [("ip", i) for i in ips] + [("asn", a) for a in asns] + [("domain", d) for d in domains]
         results = {}
         errors = {}
+        failed = 0
         try:
             for start in range(0, len(items), BATCH_MAX):
                 chunk = items[start:start + BATCH_MAX]
                 if self._batch and len(chunk) > 1:
                     try:
                         self._batch_lookup(chunk, results, errors)
+                        failed = 0
                         continue
                     except ApiError as err:
+                        if _its_own(err):
+                            failed += 1
+                            if failed >= FAILED_BATCHES:
+                                raise
+                            errors.update((value, err) for _, value in chunk)
+                            continue
                         # A key whose plan has no batch answers 402: every item is then looked up on its own.
                         if err.status != 402:
                             raise
@@ -103,6 +112,7 @@ class Api:
         stopping = threading.Event()
         counting = threading.Lock()
         in_a_row = 0
+        workers = min(WORKERS, len(chunk))
 
         def one(pair):
             nonlocal in_a_row
@@ -116,20 +126,20 @@ class Api:
                     in_a_row = 0
                 return value, answer, None
             except ApiError as err:
-                # A wrong key or a 429 ends the lookup. A failure of the API's is the item's own until several come
-                # in a row, and any other 4xx always is.
-                if err.status in (401, 403, 429):
+                # A wrong key, a 429 or an API out of reach ends the lookup. A failure of the API's is the item's own
+                # until more come in a row than there are workers, since those fail side by side. Any other 4xx always is.
+                if err.status in (401, 403, 429) or not err.sent:
                     stopped.append(err)
                     stopping.set()
                     return value, None, None
                 with counting:
-                    in_a_row = in_a_row + 1 if err.status == 0 or err.status >= 500 else 0
-                    if in_a_row >= FAILED_IN_A_ROW:
+                    in_a_row = in_a_row + 1 if _its_own(err) else 0
+                    if in_a_row > workers:
                         stopped.append(err)
                         stopping.set()
                 return value, None, err
 
-        with ThreadPoolExecutor(max_workers=min(WORKERS, len(chunk))) as pool:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
             for value, answer, error in pool.map(one, chunk):
                 if answer is not None:
                     results[value] = answer
@@ -179,9 +189,41 @@ class Api:
 
 
 def _charged(method, err):
-    """Whether a failed batch may have been answered, and so charged: one that left whole and timed out, here or at
-    the API's own door. A single lookup is worth the second try."""
-    return method == "POST" and (err.status == 504 or (err.status == 0 and err.sent))
+    """Whether a failed batch may have been looked up, and so charged: any that left whole, but for a 503, which the
+    API answers before it starts. A single lookup is worth the second try."""
+    return method == "POST" and err.sent and err.status != 503
+
+
+def _its_own(err):
+    """Whether the API was reached and failed on this request, which says nothing yet of the next one."""
+    return err.sent and (err.status == 0 or err.status >= 500)
+
+
+def _connecting_within(seconds):
+    """urllib's two handlers, for connections that give up after `seconds` and then wait for an answer as long as the
+    request says."""
+
+    def patient(connection):
+        class Connection(connection):
+            def connect(self):
+                wait, self.timeout = self.timeout, seconds
+                try:
+                    super().connect()
+                finally:
+                    self.timeout = wait
+                self.sock.settimeout(wait)
+
+        return Connection
+
+    class Http(urllib.request.HTTPHandler):
+        def http_open(self, req):
+            return self.do_open(patient(http.client.HTTPConnection), req)
+
+    class Https(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(patient(http.client.HTTPSConnection), req, context=self._context)
+
+    return Http(), Https()
 
 
 def cache_key(api_key, kind, value):
