@@ -2,6 +2,17 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.0.6 - 2027-01-01
+
+### Fixes
+
+- Never pay for a batch twice. One that timed out was sent again up to two more times, though it may have been answered each time. It now has a minute to answer and is sent once ([`2921678`](https://github.com/internetdata/splunk-plugin/commit/2921678cb9359de3cf57ec91f386cb4269f8e30c), [`2dbf0f8`](https://github.com/internetdata/splunk-plugin/commit/2dbf0f826c76b55dbf92f8add466a3b133f8d242))
+- Keep a search waiting only for the addresses another search is looking up. It could wait up to two minutes for one that shared none of them ([`2921678`](https://github.com/internetdata/splunk-plugin/commit/2921678cb9359de3cf57ec91f386cb4269f8e30c), [`2dbf0f8`](https://github.com/internetdata/splunk-plugin/commit/2dbf0f826c76b55dbf92f8add466a3b133f8d242))
+- Finish a long lookup on a key without batches. It gave up after about a minute of waiting for the next minute's lookups, answered or not ([`2921678`](https://github.com/internetdata/splunk-plugin/commit/2921678cb9359de3cf57ec91f386cb4269f8e30c), [`2dbf0f8`](https://github.com/internetdata/splunk-plugin/commit/2dbf0f826c76b55dbf92f8add466a3b133f8d242))
+- Look up the rest when InternetData fails on one address or one batch ([`2921678`](https://github.com/internetdata/splunk-plugin/commit/2921678cb9359de3cf57ec91f386cb4269f8e30c), [`2dbf0f8`](https://github.com/internetdata/splunk-plugin/commit/2dbf0f826c76b55dbf92f8add466a3b133f8d242))
+- Say why a key couldn't be saved where Splunk can't reach InternetData. The check took longer than Splunk waits, so the reason never showed ([`2921678`](https://github.com/internetdata/splunk-plugin/commit/2921678cb9359de3cf57ec91f386cb4269f8e30c), [`2dbf0f8`](https://github.com/internetdata/splunk-plugin/commit/2dbf0f826c76b55dbf92f8add466a3b133f8d242))
+- Keep the add-on's lock under Splunk's own `var/run`, where no other user of the host can hold it ([`2921678`](https://github.com/internetdata/splunk-plugin/commit/2921678cb9359de3cf57ec91f386cb4269f8e30c), [`2dbf0f8`](https://github.com/internetdata/splunk-plugin/commit/2dbf0f826c76b55dbf92f8add466a3b133f8d242))
+
 ## 1.0.5 - 2026-12-31
 
 ### Fixes
