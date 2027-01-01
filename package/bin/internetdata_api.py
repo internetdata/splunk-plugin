@@ -3,12 +3,14 @@
 The standard library alone, since Splunk 9 runs its apps on Python 3.9: a batch of up to 1,000 items a call, or,
 on a key whose plan has no batch, single lookups a few at a time. Every request names the add-on first in its
 User-Agent, so the API's usage counts its lookups. A server error or a failed connection is sent again
-twice, and a 429 with Retry-After (a burst, over within a minute) is waited out within a
-bound; a 429 without it is a spent quota, never sent again.
+twice, but for a batch that may have been answered already, which would be charged again. A 429 with Retry-After
+(a burst, over within a minute) is waited out within a bound that starts again at each answer; a 429 without it
+is a spent quota, never sent again.
 """
 
 import email.utils
 import hashlib
+import http.client
 import json
 import threading
 import time
@@ -23,20 +25,27 @@ WORKERS = 8
 RETRIES = 2
 BACKOFF = 0.5
 THROTTLE_BUDGET = 60.0
+# A batch of 1,000 takes the API longer than one address does.
+BATCH_TIMEOUT = 60.0
+# How many items in a row may fail on the API's side before the rest aren't tried.
+FAILED_IN_A_ROW = 3
 
 
 class ApiError(Exception):
     """A refusal or a failure, in the API's own words where it gave some."""
 
-    def __init__(self, status, message, retry_after=None):
+    def __init__(self, status, message, retry_after=None, sent=True):
         super().__init__(message)
         self.status = status
         self.message = message
         self.retry_after = retry_after
+        # False where the request never reached the API whole, so it can't have been charged.
+        self.sent = sent
 
 
 class Api:
-    def __init__(self, key, version, timeout=10.0, proxy=None, base=API, throttle_budget=THROTTLE_BUDGET):
+    def __init__(self, key, version, timeout=10.0, proxy=None, base=API, throttle_budget=THROTTLE_BUDGET,
+                 retries=RETRIES):
         self._key = key
         self._agent = "internetdata-splunk/" + version
         self._timeout = timeout
@@ -45,6 +54,8 @@ class Api:
         proxies = {"http": proxy, "https": proxy} if proxy else {}
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler(proxies))
         self._batch = True
+        self._retries = retries
+        self._budget = throttle_budget
         self._deadline = time.monotonic() + throttle_budget
 
     def entitlement(self):
@@ -90,20 +101,32 @@ class Api:
     def _single_lookups(self, chunk, results, errors):
         stopped = []
         stopping = threading.Event()
+        counting = threading.Lock()
+        in_a_row = 0
 
         def one(pair):
+            nonlocal in_a_row
             kind, value = pair
             if stopping.is_set():
                 return value, None, None
             path = {"ip": "/", "asn": "/asn/", "domain": "/domain/"}[kind] + urllib.parse.quote(value, safe="")
             try:
-                return value, self._call("GET", path), None
+                answer = self._call("GET", path)
+                with counting:
+                    in_a_row = 0
+                return value, answer, None
             except ApiError as err:
-                # Only a 4xx other than a wrong key or a 429 belongs to the item; the rest end the lookup.
-                if err.status in (0, 401, 403, 429) or err.status >= 500:
+                # A wrong key or a 429 ends the lookup. A failure of the API's is the item's own until several come
+                # in a row, and any other 4xx always is.
+                if err.status in (401, 403, 429):
                     stopped.append(err)
                     stopping.set()
                     return value, None, None
+                with counting:
+                    in_a_row = in_a_row + 1 if err.status == 0 or err.status >= 500 else 0
+                    if in_a_row >= FAILED_IN_A_ROW:
+                        stopped.append(err)
+                        stopping.set()
                 return value, None, err
 
         with ThreadPoolExecutor(max_workers=min(WORKERS, len(chunk))) as pool:
@@ -119,13 +142,15 @@ class Api:
         failures = 0
         while True:
             try:
-                return self._send(method, path, body)
+                answer = self._send(method, path, body)
+                self._deadline = time.monotonic() + self._budget
+                return answer
             except ApiError as err:
                 if err.status == 429 and err.retry_after is not None:
                     wait = max(err.retry_after, 0.25)
                     if time.monotonic() + wait > self._deadline:
                         raise
-                elif (err.status == 0 or err.status >= 500) and failures < RETRIES:
+                elif (err.status == 0 or err.status >= 500) and failures < self._retries and not _charged(method, err):
                     wait = BACKOFF * 2 ** failures
                     failures += 1
                 else:
@@ -141,13 +166,22 @@ class Api:
         if data is not None:
             request.add_header("Content-Type", "application/json")
         try:
-            with self._opener.open(request, timeout=self._timeout) as response:
+            timeout = self._timeout if method == "GET" else max(self._timeout, BATCH_TIMEOUT)
+            with self._opener.open(request, timeout=timeout) as response:
                 return json.loads(response.read().decode())
         except urllib.error.HTTPError as err:
             raise ApiError(err.code, _message(err), _retry_after(err)) from None
-        except (urllib.error.URLError, OSError, ValueError) as err:
-            reason = getattr(err, "reason", err)
-            raise ApiError(0, "InternetData's API couldn't be reached: {}".format(reason)) from None
+        except urllib.error.URLError as err:
+            # urllib wraps what fails up to the request's last byte, and nothing after it.
+            raise ApiError(0, "InternetData's API couldn't be reached: {}".format(err.reason), sent=False) from None
+        except (http.client.HTTPException, OSError, ValueError) as err:
+            raise ApiError(0, "InternetData's API didn't answer: {}".format(err or type(err).__name__)) from None
+
+
+def _charged(method, err):
+    """Whether a failed batch may have been answered, and so charged: one that left whole and timed out, here or at
+    the API's own door. A single lookup is worth the second try."""
+    return method == "POST" and (err.status == 504 or (err.status == 0 and err.sent))
 
 
 def cache_key(api_key, kind, value):

@@ -80,9 +80,24 @@ function run_in() {
             { echo "the second key was not saved" >&2; return 1; }
         expect "$name" "$password" '| makeresults | eval ip="8.8.8.8" | internetdata ip | table ip_is_hosting' '.ip_is_hosting == "true"'
     fi
+    shares_lookups "$name" "$password"
     expect "$name" "$password" '| internetdatalookup AS15169 example.com 8.8.4.4 | table query type asn asn_type name domain has_mx country' \
         '(.type == "asn" and .name != null) or (.type == "domain" and .has_mx == "true") or (.type == "ip" and .country == "US")'
     expect "$name" "$password" '| internetdatalookup AS15169 fields="name,type" | table type name' '.type == "asn" and .name != null'
+}
+
+# Four searches at once for the same twelve addresses look each up once between them, and leave no claim behind.
+function shares_lookups() {
+    local name="$1" password="$2" log=/opt/splunk/var/log/splunk/internetdata_lookup.log before out n
+    local wanted='| makeresults count=12 | streamstats count | eval ip="9.9.9.".count | internetdata ip | stats count(ip_country) as answered'
+    before="$(docker exec -u splunk "$name" sh -c "cat ${log}* | grep -c 'looked up'")"
+    out="$(for n in 1 2 3 4; do search "$name" "$password" "$wanted" & done; wait)"
+    [ "$(grep -c '"answered":"12"' <<< "$out")" = 4 ] || { echo "four searches at once weren't all answered: ${out}" >&2; return 1; }
+    docker exec -u splunk "$name" sh -c "cat ${log}*" | grep 'looked up' | tail -n "+$((before + 1))" |
+        sed -E 's/.*items=([0-9]+).*/\1/' | awk '{ spent += $1 } END { if (spent != 12) { print "12 addresses cost " spent " lookups"; exit 1 } }' >&2
+    [ "$(docker exec -u splunk "$name" ls /opt/splunk/var/run/internetdata)" = turn.lock ] ||
+        { echo "claims were left behind, or never made" >&2; return 1; }
+    echo "ok: four searches at once share their lookups"
 }
 
 function settings() {

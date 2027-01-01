@@ -18,7 +18,6 @@ import import_declare_test  # noqa: E402,F401  (puts the add-on's lib on the pat
 import json  # noqa: E402
 import time  # noqa: E402
 import urllib.parse  # noqa: E402
-from contextlib import nullcontext  # noqa: E402
 
 from solnlib import log
 from splunk.persistconn.application import PersistentServerConnectionApplication
@@ -26,11 +25,12 @@ from splunklib import client
 
 from internetdata_api import Api, ApiError, cache_key
 from internetdata_conf import APP, NotConfigured, settings as _settings
-from internetdata_lock import host_lock
+from internetdata_lock import Claims, run_dir
 
 COLLECTION = "internetdata_cache"
 PURGE_EVERY = 3600
-LOCK_WAIT = 120
+# How long a search waits for addresses another is fetching before it fetches them itself.
+CLAIM_WAIT = 120
 
 log.Logs.set_context(namespace=APP)
 logger = log.Logs().get_logger("internetdata_lookup")
@@ -40,6 +40,7 @@ class LookupHandler(PersistentServerConnectionApplication):
     def __init__(self, command_line, command_arg):
         super().__init__()
         self._purged = 0
+        self._claims = Claims(run_dir(APP))
 
     def handle(self, in_string):
         request = json.loads(in_string)
@@ -89,19 +90,43 @@ class LookupHandler(PersistentServerConnectionApplication):
         errors = {}
         capped = False
         missing = _missing(wanted, cached)
-        if missing:
-            with host_lock(APP + "_lookup", LOCK_WAIT) if data is not None else nullcontext():
-                if data is not None:
-                    cached.update(self._cached(settings, data, missing, ttl))
-                    missing = _missing(missing, cached)
-                if missing:
-                    capped = self._fetch(settings, data, missing, results, errors)
+        if data is None:
+            capped = bool(missing) and self._fetch(settings, data, missing, results, errors)
+        else:
+            deadline = time.monotonic() + CLAIM_WAIT
+            while missing:
+                missing, more = self._share(settings, data, missing, ttl, deadline, cached, results, errors)
+                capped = capped or more
         logger.info("looked up items=%d cached=%d errors=%d capped=%s", len(results), len(cached), len(errors),
                     capped)
         results.update((value, answer) for (kind, value), answer in cached.items())
         if data is not None:
             self._purge(data, ttl)
         return {"results": results, "errors": errors, "capped": capped}
+
+    def _share(self, settings, data, missing, ttl, deadline, cached, results, errors):
+        """Fetches what no other search on this host is fetching, then waits for the rest and reads it from the cache.
+        Answers what is still missing, which its other search couldn't get, and whether the quota is spent."""
+        keys = {cache_key(settings["api_key"], kind, value): (kind, value)
+                for kind, values in missing.items() for value in values}
+        capped = False
+        # Past the deadline nothing is left to another search.
+        waits = time.monotonic() < deadline
+        with self._claims.take(keys) as (mine, theirs):
+            if not waits:
+                mine, theirs = set(keys), set()
+            ours = _by_kind(keys[key] for key in keys if key in mine)
+            # Another search may have stored some between our first look and the claim.
+            cached.update(self._cached(settings, data, ours, ttl))
+            ours = _missing(ours, cached)
+            if ours:
+                capped = self._fetch(settings, data, ours, results, errors)
+        if not theirs:
+            return {}, capped
+        self._claims.wait(theirs, deadline)
+        left = _by_kind(keys[key] for key in keys if key in theirs)
+        cached.update(self._cached(settings, data, left, ttl))
+        return _missing(left, cached), capped
 
     def _fetch(self, settings, data, missing, results, errors):
         """Looks up what the cache lacks and stores each answer; True when an answer reported a spent quota."""
@@ -164,6 +189,13 @@ def _missing(wanted, cached):
     """What `wanted` asks for that `cached` lacks, by kind, with no empty kind."""
     left = {kind: [v for v in values if (kind, v) not in cached] for kind, values in wanted.items()}
     return {kind: values for kind, values in left.items() if values}
+
+
+def _by_kind(items):
+    wanted = {}
+    for kind, value in items:
+        wanted.setdefault(kind, []).append(value)
+    return wanted
 
 
 def _unique(values):
