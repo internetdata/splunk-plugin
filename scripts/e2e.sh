@@ -88,7 +88,7 @@ function run_in() {
 
 # Four searches at once for the same twelve addresses look each up once between them, and leave no claim behind.
 function shares_lookups() {
-    local name="$1" password="$2" log=/opt/splunk/var/log/splunk/internetdata_lookup.log before out n
+    local name="$1" password="$2" log=/opt/splunk/var/log/splunk/internetdata_internetdata_lookup.log before out n
     local wanted='| makeresults count=12 | streamstats count | eval ip="9.9.9.".count | internetdata ip | stats count(ip_country) as answered'
     before="$(docker exec -u splunk "$name" sh -c "cat ${log}* | grep -c 'looked up'")"
     out="$(for n in 1 2 3 4; do search "$name" "$password" "$wanted" & done; wait)"
