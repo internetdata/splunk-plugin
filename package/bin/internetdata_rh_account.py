@@ -9,7 +9,7 @@ import import_declare_test  # noqa: F401  (puts the add-on's lib on the path)
 from splunk import admin
 from splunktaucclib.rest_handler.admin_external import AdminExternalHandler
 
-from internetdata_api import Api, ApiError
+from internetdata_api import CHECK, Api, ApiError
 from internetdata_conf import APP, REALM, proxy_url
 
 # What the form sends for an encrypted field the user left as it was.
@@ -33,12 +33,11 @@ class AccountHandler(AdminExternalHandler):
         if not key or key == UNCHANGED:
             return
         try:
-            # Twice at most: Splunk's web interface waits 30 seconds for this save, and then never shows why it failed.
-            Api(key, "setup", timeout=10, proxy=self._proxy(), retries=1).entitlement()
+            Api(key, "setup", proxy=self._proxy(), **CHECK).entitlement()
         except ApiError as err:
             if err.status == 0:
                 raise admin.ArgValidationException(err.message + " Check the Proxy tab if Splunk needs one.")
-            if err.status >= 500:
+            if err.status >= 500 or err.status == 429:
                 raise admin.ArgValidationException("InternetData couldn't check this key just now: " + err.message
                                                    + " Save it again in a minute.")
             raise admin.ArgValidationException("InternetData refused this key: " + err.message)

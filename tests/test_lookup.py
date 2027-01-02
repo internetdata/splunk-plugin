@@ -1,6 +1,7 @@
 """The lookup endpoint while Splunk's KV store is down, as it is for about half a minute after a restart: python -m
 unittest discover -s tests. Splunk's own libraries are stand-ins, since only a built add-on carries them."""
 
+import contextlib
 import json
 import os
 import shutil
@@ -67,7 +68,14 @@ class StoreDownTest(unittest.TestCase):
         self.handler._purged = 0
         self.handler._claims = Claims(os.path.join(directory, "claims"))
         self.api = mock.Mock()
-        self.api.lookup.side_effect = lambda ips, asns, domains: ({ip: {"ip": ip} for ip in ips}, {})
+        self.api.lookup.side_effect = self.answer
+        self.bad = set()
+
+    def answer(self, ips, asns, domains, keep):
+        results = {ip: {"ip": ip} for ip in ips if ip not in self.bad}
+        if keep:
+            keep([("ip", ip, answer) for ip, answer in results.items()])
+        return results, {ip: endpoint.ApiError(400, "not an address") for ip in ips if ip in self.bad}
 
     def look_up(self, store):
         settings = {"api_key": "k", "cache_hours": 24}
@@ -92,6 +100,17 @@ class StoreDownTest(unittest.TestCase):
         self.assertEqual(self.look_up(store), first)
         self.assertEqual(self.api.lookup.call_count, 1)
         self.assertEqual(json.loads(store.rows[endpoint.cache_key("k", "ip", "8.8.8.8")]["answer"]), {"ip": "8.8.8.8"})
+
+    def test_waits_once_for_what_another_search_could_not_answer(self):
+        self.bad = {"1.1.1.1"}
+        store = Store()
+        self.handler._claims = mock.Mock()
+        theirs = {endpoint.cache_key("k", "ip", "1.1.1.1")}
+        self.handler._claims.take.side_effect = lambda keys: contextlib.nullcontext((set(keys) - theirs, theirs))
+        answer = self.look_up(store)
+        self.assertEqual(answer["results"], {"8.8.8.8": {"ip": "8.8.8.8"}})
+        self.assertEqual(answer["errors"], {"1.1.1.1": {"status": 400, "error": "not an address"}})
+        self.assertEqual(self.handler._claims.wait.call_count, 1)
 
     def test_another_refusal_still_fails(self):
         with self.assertRaises(HTTPError):

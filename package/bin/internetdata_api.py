@@ -4,8 +4,8 @@ The standard library alone, since Splunk 9 runs its apps on Python 3.9: a batch 
 on a key whose plan has no batch, single lookups a few at a time. Every request names the add-on first in its
 User-Agent, so the API's usage counts its lookups. A server error or a failed connection is sent again
 twice, but for a batch that may have been answered already, which would be charged again. A 429 with Retry-After
-(a burst, over within a minute) is waited out within a bound that starts again at each answer; a 429 without it
-is a spent quota, never sent again.
+(a burst, over within a minute) is waited out within a bound that starts again at each answer or failure; a 429
+without it is a spent quota, never sent again.
 """
 
 import email.utils
@@ -29,6 +29,9 @@ THROTTLE_BUDGET = 60.0
 BATCH_TIMEOUT = 60.0
 # How many batches in a row may fail on the API's side before the rest aren't tried.
 FAILED_BATCHES = 3
+# What an `Api` is given to check a key on the Configuration page: Splunk's web interface waits 30 seconds for the
+# answer, and after that never shows why it failed. So it's asked once, with `timeout` to connect and again to answer.
+CHECK = {"timeout": 10.0, "retries": 0, "throttle_budget": 0.0}
 
 
 class ApiError(Exception):
@@ -62,10 +65,11 @@ class Api:
         """What the key is, the plan behind it and its usage, without spending a lookup."""
         return self._call("GET", "/api/v1/entitlement")
 
-    def lookup(self, ips=(), asns=(), domains=()):
+    def lookup(self, ips=(), asns=(), domains=(), keep=None):
         """Each item's answer and error, keyed by the string asked for. A wrong key raises. A spent quota, an API that
         can't be reached and several failures in a row stop the lookup, and each item not yet answered carries the
-        last one as its error."""
+        last one as its error. `keep` is called with the (kind, value, answer) of each chunk as it is done: a long
+        lookup takes minutes, and what it has paid for by then must outlive it."""
         items = [("ip", i) for i in ips] + [("asn", a) for a in asns] + [("domain", d) for d in domains]
         results = {}
         errors = {}
@@ -73,23 +77,11 @@ class Api:
         try:
             for start in range(0, len(items), BATCH_MAX):
                 chunk = items[start:start + BATCH_MAX]
-                if self._batch and len(chunk) > 1:
-                    try:
-                        self._batch_lookup(chunk, results, errors)
-                        failed = 0
-                        continue
-                    except ApiError as err:
-                        if _its_own(err):
-                            failed += 1
-                            if failed >= FAILED_BATCHES:
-                                raise
-                            errors.update((value, err) for _, value in chunk)
-                            continue
-                        # A key whose plan has no batch answers 402: every item is then looked up on its own.
-                        if err.status != 402:
-                            raise
-                        self._batch = False
-                self._single_lookups(chunk, results, errors)
+                try:
+                    failed = self._chunk_lookup(chunk, results, errors, failed)
+                finally:
+                    if keep:
+                        keep([(kind, value, results[value]) for kind, value in chunk if value in results])
         except ApiError as err:
             if err.status in (401, 403):
                 raise
@@ -97,6 +89,25 @@ class Api:
                 if value not in results and value not in errors:
                     errors[value] = err
         return results, errors
+
+    def _chunk_lookup(self, chunk, results, errors, failed):
+        """Looks one chunk up after `failed` batches in a row that failed, and answers how many that is now."""
+        if self._batch and len(chunk) > 1:
+            try:
+                self._batch_lookup(chunk, results, errors)
+                return 0
+            except ApiError as err:
+                if _its_own(err):
+                    if failed + 1 >= FAILED_BATCHES:
+                        raise
+                    errors.update((value, err) for _, value in chunk)
+                    return failed + 1
+                # A key whose plan has no batch answers 402: every item is then looked up on its own.
+                if err.status != 402:
+                    raise
+                self._batch = False
+        self._single_lookups(chunk, results, errors)
+        return failed
 
     def _batch_lookup(self, chunk, results, errors):
         body = {"ips": [], "asns": [], "domains": []}
@@ -156,6 +167,8 @@ class Api:
                 self._deadline = time.monotonic() + self._budget
                 return answer
             except ApiError as err:
+                if err.status != 429:
+                    self._deadline = time.monotonic() + self._budget
                 if err.status == 429 and err.retry_after is not None:
                     wait = max(err.retry_after, 0.25)
                     if time.monotonic() + wait > self._deadline:

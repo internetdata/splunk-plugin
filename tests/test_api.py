@@ -236,11 +236,6 @@ class ApiTest(unittest.TestCase):
         mine = [wait for wait in waits if wait in (3, internetdata_api.BATCH_TIMEOUT)]
         self.assertEqual(mine, [3, internetdata_api.BATCH_TIMEOUT])
 
-    def test_a_check_of_a_key_is_sent_once(self):
-        with self.assertRaises(ApiError):
-            Api("down", "1", base=self.base, retries=0).entitlement()
-        self.assertEqual(len(StandIn.seen), 1)
-
     def test_a_spent_quota_is_never_sent_again_and_stops_the_lookup(self):
         ips = ["8.8.8.{}".format(n) for n in range(40)]
         results, errors = Api("spent", "1", base=self.base).lookup(ips=ips)
@@ -257,6 +252,38 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(sorted(results), ["1.1.1.1", "8.8.8.8"])
         self.assertEqual({v: e.message for v, e in errors.items()},
                          {"9.9.9.9": "quota used", "4.4.4.4": "quota used"})
+
+    def test_each_chunk_is_kept_as_it_is_done(self):
+        kept = []
+        with mock.patch.object(internetdata_api, "BATCH_MAX", 2):
+            api = Api("paid-spent", "1", base=self.base)
+            api.lookup(ips=["8.8.8.8", "1.1.1.1", "9.9.9.9", "4.4.4.4"], keep=kept.append)
+        self.assertEqual([[(kind, value) for kind, value, _ in chunk] for chunk in kept],
+                         [[("ip", "8.8.8.8"), ("ip", "1.1.1.1")], []])
+
+    def test_the_bound_on_throttles_starts_again_at_a_failure(self):
+        sent = []
+
+        def send(api, method, path, body):
+            sent.append(body["ips"])
+            if len(sent) == 1:
+                time.sleep(0.5)
+                raise ApiError(0, "timed out")
+            if len(sent) == 2:
+                raise ApiError(429, "slow down", retry_after=0.25)
+            return {"results": {ip: {"ip": ip} for ip in body["ips"]}}
+
+        with mock.patch.object(internetdata_api, "BATCH_MAX", 2), mock.patch.object(Api, "_send", send):
+            results, errors = Api("k", "1", throttle_budget=0.4).lookup(ips=["1.1.1.1", "1.1.1.2", "1.1.1.3", "1.1.1.4"])
+        self.assertEqual((sorted(results), sorted(errors)), (["1.1.1.3", "1.1.1.4"], ["1.1.1.1", "1.1.1.2"]))
+
+    def test_a_check_of_a_key_is_sent_once_and_ends_within_splunks_wait(self):
+        for key in ("down", "slow"):
+            StandIn.seen.clear()
+            with self.assertRaises(ApiError):
+                Api(key, "1", base=self.base, **internetdata_api.CHECK).entitlement()
+            self.assertEqual(len(StandIn.seen), 1)
+        self.assertLess(2 * internetdata_api.CHECK["timeout"], 30)
 
 
 

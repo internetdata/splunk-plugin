@@ -84,6 +84,33 @@ function run_in() {
     expect "$name" "$password" '| internetdatalookup AS15169 example.com 8.8.4.4 | table query type asn asn_type name domain has_mx country' \
         '(.type == "asn" and .name != null) or (.type == "domain" and .has_mx == "true") or (.type == "ip" and .country == "US")'
     expect "$name" "$password" '| internetdatalookup AS15169 fields="name,type" | table type name' '.type == "asn" and .name != null'
+    answers_after_restart "$name" "$password"
+}
+
+# splunkd answers searches some seconds before its KV store, the add-on's cache, is up. Each search made meanwhile
+# is for an address not looked up before, and has to be answered.
+function answers_after_restart() {
+    local name="$1" password="$2" store='' n=0
+    docker exec -u splunk "$name" /opt/splunk/bin/splunk restart splunkd > /dev/null 2>&1 &
+    # Until the old one is gone, it says its KV store is ready and drops the search.
+    for _ in $(seq 60); do
+        docker exec "$name" curl -sk -m 5 -o /dev/null https://127.0.0.1:8089/ || break
+        sleep 0.5
+    done
+    for _ in $(seq 240); do
+        store="$(docker exec "$name" curl -sk -m 5 -u "admin:${password}" \
+            'https://127.0.0.1:8089/services/kvstore/status?output_mode=json' |
+            jq -r '.entry[0].content.current.status' 2>/dev/null || true)"
+        if [ -n "$store" ] && [ "$store" != null ]; then
+            n=$((n + 1))
+            expect "$name" "$password" "| makeresults | eval ip=\"9.9.8.${n}\" | internetdata ip | table ip_country" \
+                '.ip_country != null' || { echo "asked while the KV store was ${store}" >&2; return 1; }
+            [ "$store" = ready ] && break
+        fi
+        sleep 0.5
+    done
+    wait
+    [ "$store" = ready ] || { echo "the KV store never came back" >&2; return 1; }
 }
 
 # Four searches at once for the same twelve addresses look each up once between them, and leave no claim behind.

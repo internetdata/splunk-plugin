@@ -25,7 +25,7 @@ from splunk.persistconn.application import PersistentServerConnectionApplication
 from splunklib import client
 from splunklib.binding import HTTPError
 
-from internetdata_api import Api, ApiError, cache_key
+from internetdata_api import CHECK, Api, ApiError, cache_key
 from internetdata_conf import APP, NotConfigured, settings as _settings
 from internetdata_lock import Claims, run_dir
 
@@ -68,7 +68,7 @@ class LookupHandler(PersistentServerConnectionApplication):
             return _reply(502 if err.status in (0, 429) else 400, {"error": err.message, "status": err.status})
 
     def _status(self, settings):
-        entitlement = _api(settings).entitlement()
+        entitlement = Api(settings["api_key"], settings["version"], proxy=settings["proxy"], **CHECK).entitlement()
         plan = entitlement.get("plan") or {}
         usage = entitlement.get("usage") or {}
         return {
@@ -98,13 +98,12 @@ class LookupHandler(PersistentServerConnectionApplication):
         errors = {}
         capped = False
         missing = _missing(wanted, cached)
-        if data is None:
-            capped = bool(missing) and self._fetch(settings, data, missing, results, errors)
-        else:
-            patient = True
-            while missing:
-                missing, more, patient = self._share(settings, data, missing, ttl, patient, cached, results, errors)
-                capped = capped or more
+        if missing and data is not None:
+            missing, capped = self._share(settings, data, missing, ttl, cached, results, errors)
+        if missing:
+            # Nothing to share through, or another search is still at these or couldn't answer them. Waiting again for
+            # an address that has no answer to cache would have every search for it take its turn.
+            capped = self._fetch(settings, data, missing, results, errors) or capped
         logger.info("looked up items=%d cached=%d errors=%d capped=%s", len(results), len(cached), len(errors),
                     capped)
         results.update((value, answer) for (kind, value), answer in cached.items())
@@ -112,16 +111,13 @@ class LookupHandler(PersistentServerConnectionApplication):
             self._purge(data, ttl)
         return {"results": results, "errors": errors, "capped": capped}
 
-    def _share(self, settings, data, missing, ttl, patient, cached, results, errors):
+    def _share(self, settings, data, missing, ttl, cached, results, errors):
         """Fetches what no other search on this host is fetching, then waits for the rest and reads it from the cache.
-        Answers what is still missing, whether the quota is spent, and whether the other searches were done in time:
-        when they weren't, the next round isn't `patient` and takes everything itself."""
+        Answers what of the rest is still missing, and whether the quota is spent."""
         keys = {cache_key(settings["api_key"], kind, value): (kind, value)
                 for kind, values in missing.items() for value in values}
         capped = False
         with self._claims.take(keys) as (mine, theirs):
-            if not patient:
-                mine, theirs = set(keys), set()
             ours = _by_kind(keys[key] for key in keys if key in mine)
             # Another search may have stored some between our first look and the claim.
             with _store_may_be_down("read"):
@@ -130,35 +126,28 @@ class LookupHandler(PersistentServerConnectionApplication):
             if ours:
                 capped = self._fetch(settings, data, ours, results, errors)
         if not theirs:
-            return {}, capped, True
-        done = self._claims.wait(theirs, time.monotonic() + CLAIM_WAIT)
+            return {}, capped
+        self._claims.wait(theirs, time.monotonic() + CLAIM_WAIT)
         left = _by_kind(keys[key] for key in keys if key in theirs)
         with _store_may_be_down("read"):
             cached.update(self._cached(settings, data, left, ttl))
-        return _missing(left, cached), capped, done
+        return _missing(left, cached), capped
 
     def _fetch(self, settings, data, missing, results, errors):
-        """Looks up what the cache lacks and stores each answer; True when an answer reported a spent quota."""
+        """Looks up what the cache lacks, storing the answers as they come; True when one reported a spent quota."""
+
+        def keep(answers):
+            fresh = [{"_key": cache_key(settings["api_key"], kind, value), "answer": json.dumps(answer),
+                      "fetched": time.time()} for kind, value, answer in answers if not answer.get("cap_reached")]
+            if fresh:
+                with _store_may_be_down("saved to"):
+                    data.batch_save(*fresh)
+
         fetched, failed = _api(settings).lookup(missing.get("ip", ()), missing.get("asn", ()),
-                                                missing.get("domain", ()))
-        fresh = []
-        capped = False
-        for kind, values in missing.items():
-            for value in values:
-                if value in fetched:
-                    answer = fetched[value]
-                    results[value] = answer
-                    if answer.get("cap_reached"):
-                        capped = True
-                    else:
-                        fresh.append({"_key": cache_key(settings["api_key"], kind, value),
-                                      "answer": json.dumps(answer), "fetched": time.time()})
-                elif value in failed:
-                    errors[value] = {"status": failed[value].status, "error": failed[value].message}
-        if data is not None and fresh:
-            with _store_may_be_down("saved to"):
-                data.batch_save(*fresh)
-        return capped
+                                                missing.get("domain", ()), keep=None if data is None else keep)
+        results.update(fetched)
+        errors.update((value, {"status": err.status, "error": err.message}) for value, err in failed.items())
+        return any(answer.get("cap_reached") for answer in fetched.values())
 
     def _cached(self, settings, data, wanted, ttl):
         items = {cache_key(settings["api_key"], kind, value): (kind, value)
