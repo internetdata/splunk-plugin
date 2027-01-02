@@ -2,6 +2,16 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff.
 
+## 1.0.7 - 2027-01-02
+
+### Fixes
+
+- Answer searches right after Splunk restarts. For about half a minute, until Splunk's KV store was up, every search came back with empty fields ([`d5e3b09`](https://github.com/internetdata/splunk-plugin/commit/d5e3b09a36e70f8a329bfdd552bc4a258c57f351))
+- Store a long lookup's answers as they come, so a restart or another search no longer pays for them again ([`61a14c4`](https://github.com/internetdata/splunk-plugin/commit/61a14c431b399bf740ca486352d3def66f7ff7d7))
+- Searches that ask for the same address at once no longer wait in line when it has no answer ([`61a14c4`](https://github.com/internetdata/splunk-plugin/commit/61a14c431b399bf740ca486352d3def66f7ff7d7))
+- A batch that times out no longer ends the lookup when the next one is asked to wait a moment ([`61a14c4`](https://github.com/internetdata/splunk-plugin/commit/61a14c431b399bf740ca486352d3def66f7ff7d7))
+- Say why a key couldn't be checked, on save and in the Status line, before Splunk's web interface stops waiting ([`61a14c4`](https://github.com/internetdata/splunk-plugin/commit/61a14c431b399bf740ca486352d3def66f7ff7d7))
+
 ## 1.0.6 - 2027-01-01
 
 ### Fixes
