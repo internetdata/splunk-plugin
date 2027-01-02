@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import import_declare_test  # noqa: E402,F401  (puts the add-on's lib on the path)
 
+import contextlib  # noqa: E402
 import json  # noqa: E402
 import time  # noqa: E402
 import urllib.parse  # noqa: E402
@@ -22,6 +23,7 @@ import urllib.parse  # noqa: E402
 from solnlib import log
 from splunk.persistconn.application import PersistentServerConnectionApplication
 from splunklib import client
+from splunklib.binding import HTTPError
 
 from internetdata_api import Api, ApiError, cache_key
 from internetdata_conf import APP, NotConfigured, settings as _settings
@@ -84,8 +86,14 @@ class LookupHandler(PersistentServerConnectionApplication):
             "domain": _unique(body.get("domains")),
         }
         ttl = settings["cache_hours"] * 3600
-        data = _collection(token, server) if ttl > 0 else None
-        cached = self._cached(settings, data, wanted, ttl) if data is not None else {}
+        data = None
+        cached = {}
+        if ttl > 0:
+            # With the store down nothing can be shared through it, so `data` stays None and the search fetches alone.
+            with _store_may_be_down("read"):
+                store = _collection(token, server)
+                cached = self._cached(settings, store, wanted, ttl)
+                data = store
         results = {}
         errors = {}
         capped = False
@@ -116,7 +124,8 @@ class LookupHandler(PersistentServerConnectionApplication):
                 mine, theirs = set(keys), set()
             ours = _by_kind(keys[key] for key in keys if key in mine)
             # Another search may have stored some between our first look and the claim.
-            cached.update(self._cached(settings, data, ours, ttl))
+            with _store_may_be_down("read"):
+                cached.update(self._cached(settings, data, ours, ttl))
             ours = _missing(ours, cached)
             if ours:
                 capped = self._fetch(settings, data, ours, results, errors)
@@ -124,7 +133,8 @@ class LookupHandler(PersistentServerConnectionApplication):
             return {}, capped, True
         done = self._claims.wait(theirs, time.monotonic() + CLAIM_WAIT)
         left = _by_kind(keys[key] for key in keys if key in theirs)
-        cached.update(self._cached(settings, data, left, ttl))
+        with _store_may_be_down("read"):
+            cached.update(self._cached(settings, data, left, ttl))
         return _missing(left, cached), capped, done
 
     def _fetch(self, settings, data, missing, results, errors):
@@ -146,7 +156,8 @@ class LookupHandler(PersistentServerConnectionApplication):
                 elif value in failed:
                     errors[value] = {"status": failed[value].status, "error": failed[value].message}
         if data is not None and fresh:
-            data.batch_save(*fresh)
+            with _store_may_be_down("saved to"):
+                data.batch_save(*fresh)
         return capped
 
     def _cached(self, settings, data, wanted, ttl):
@@ -170,11 +181,24 @@ class LookupHandler(PersistentServerConnectionApplication):
         if now - self._purged < PURGE_EVERY:
             return
         self._purged = now
-        data.delete(query=json.dumps({"fetched": {"$lt": now - ttl}}))
+        with _store_may_be_down("purged"):
+            data.delete(query=json.dumps({"fetched": {"$lt": now - ttl}}))
 
 
 def _api(settings):
     return Api(settings["api_key"], settings["version"], settings["timeout"], settings["proxy"])
+
+
+@contextlib.contextmanager
+def _store_may_be_down(action):
+    """Goes on without the cache while the KV store is down: it answers 503 for about half a minute after splunkd's
+    endpoints are up, and a search then would otherwise lose its answers."""
+    try:
+        yield
+    except HTTPError as err:
+        if err.status != 503:
+            raise
+        logger.warning("the cache wasn't %s, the KV store is down: %s", action, err)
 
 
 def _collection(token, server):
