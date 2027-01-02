@@ -25,7 +25,7 @@ function main() {
 function run_in() {
     local version="$1" name="internetdata-e2e-$$" password
     password="E2e-$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
-    trap "docker rm -f ${name} > /dev/null 2>&1 || true" RETURN
+    trap "docker rm -f ${name} > /dev/null 2>&1 || true" RETURN EXIT
     docker run -d --name "$name" --memory 6g --cpus 4 -e SPLUNK_START_ARGS=--accept-license \
         -e SPLUNK_GENERAL_TERMS=--accept-sgt-current-at-splunk-com -e SPLUNK_PASSWORD="$password" \
         -e SPLUNK_APPS_URL=/tmp/app.tar.gz -v "$PWD/${package}:/tmp/app.tar.gz:ro" \
